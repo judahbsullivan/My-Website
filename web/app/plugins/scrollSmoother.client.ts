@@ -1,18 +1,36 @@
+// Prevent multiple initializations
+let isInitializing = false
+let hasInitialized = false
+
 export default defineNuxtPlugin({
   name: 'scroll-smoother',
   setup() {
     if (import.meta.server) return
+
+    // Prevent multiple plugin runs
+    if (hasInitialized || isInitializing) {
+      console.log('[ScrollSmoother] Plugin already initialized or initializing, skipping')
+      return
+    }
 
     const nuxtApp = useNuxtApp()
     const { isIntroLoaderComplete } = useIntroLoader()
     
     // Wait for DOM and intro loader to be ready
     const initScrollSmoother = () => {
+      if (isInitializing || hasInitialized) {
+        console.log('[ScrollSmoother] Already initializing or initialized, skipping')
+        return
+      }
+      
+      isInitializing = true
       const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-      const ScrollSmoother = (nuxtApp.$ScrollSmoother as any) || (typeof window !== 'undefined' && (window as any).ScrollSmoother)
+      // $ScrollSmoother is the plugin class provided by @hypernym/nuxt-gsap
+      const ScrollSmootherClass = (nuxtApp.$ScrollSmoother as any) || (typeof window !== 'undefined' && (window as any).ScrollSmoother)
 
-      if (!gsap || !ScrollSmoother) {
+      if (!gsap || !ScrollSmootherClass) {
         console.warn('GSAP or ScrollSmoother not available')
+        isInitializing = false
         return
       }
 
@@ -21,25 +39,43 @@ export default defineNuxtPlugin({
       const content = document.getElementById('smooth-content')
       
       if (!wrapper || !content) {
-        // Retry if elements don't exist yet
-        setTimeout(initScrollSmoother, 100)
+        // Retry if elements don't exist yet (but only if not already initialized)
+        if (!hasInitialized) {
+          isInitializing = false
+          setTimeout(initScrollSmoother, 100)
+        }
         return
       }
 
       try {
         // Register ScrollSmoother if not already registered
         if (gsap.registerPlugin && !gsap.plugins?.scrollSmoother) {
-          gsap.registerPlugin(ScrollSmoother)
+          gsap.registerPlugin(ScrollSmootherClass)
         }
 
         // Check if ScrollSmoother is already initialized
-        if (ScrollSmoother.get()) {
+        if (ScrollSmootherClass.get()) {
           console.log('ScrollSmoother already initialized')
+          // Store the existing instance
+          const existingSmoother = ScrollSmootherClass.get()
+          if (!(nuxtApp as any).$ScrollSmoother) {
+            (nuxtApp as any).$ScrollSmoother = existingSmoother
+          }
+          hasInitialized = true
+          isInitializing = false
+          return
+        }
+
+        // Check if smoother instance already provided (as $ScrollSmoother)
+        if ((nuxtApp as any).$ScrollSmoother && typeof (nuxtApp as any).$ScrollSmoother !== 'function') {
+          console.log('ScrollSmoother instance already provided, skipping initialization')
+          hasInitialized = true
+          isInitializing = false
           return
         }
 
         // Initialize ScrollSmoother
-        const smoother = ScrollSmoother.create({
+        const smoother = ScrollSmootherClass.create({
           wrapper: '#smooth-wrapper',
           content: '#smooth-content',
           smooth: 1.2, // Smooth scroll speed (1-2 is recommended)
@@ -51,16 +87,33 @@ export default defineNuxtPlugin({
         
         if (smoother) {
           console.log('ScrollSmoother initialized successfully')
-          // Store smoother instance
-          nuxtApp.provide('scrollSmoother', smoother)
+          // Store smoother instance as $ScrollSmoother (the class is accessed via the plugin)
+          // We'll store the instance, but need to be careful not to overwrite the class
+          // Check if it's already the instance (not a function/class)
+          if (!(nuxtApp as any).$ScrollSmoother || typeof (nuxtApp as any).$ScrollSmoother === 'function') {
+            try {
+              // Store instance separately to avoid overwriting the class
+              Object.defineProperty(nuxtApp, '$scrollSmootherInstance', {
+                value: smoother,
+                writable: false,
+                configurable: true
+              })
+            } catch (e) {
+              // If defineProperty fails, try direct assignment
+              (nuxtApp as any).$scrollSmootherInstance = smoother
+            }
+          }
           // Add class to enable ScrollSmoother styles
           document.documentElement.classList.add('scroll-smoother-active')
+          hasInitialized = true
         } else {
           console.warn('ScrollSmoother returned null - using normal scroll')
         }
       } catch (error) {
         console.warn('Failed to initialize ScrollSmoother:', error)
         console.log('Falling back to normal scrolling')
+      } finally {
+        isInitializing = false
       }
     }
 
@@ -83,7 +136,7 @@ export default defineNuxtPlugin({
     // Cleanup on app close
     return {
       provide: {
-        scrollSmoother: () => nuxtApp.$scrollSmoother
+        scrollSmoother: () => (nuxtApp as any).$scrollSmootherInstance || ScrollSmootherClass?.get()
       }
     }
   },

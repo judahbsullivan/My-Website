@@ -363,11 +363,25 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+/**
+ * WhatIDoAndFacts Component - Motion Controller Integration
+ * 
+ * Uses the same animation architecture as Hero:
+ * - playEnter() and playExit() methods
+ * - Registers with motion controller
+ * - Works with menu toggle and page transitions
+ */
+
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useNuxtApp } from '#app'
-import { registerExitAnimation, unregisterExitAnimation } from '../../composables/usePageExitAnimations'
+import { useMotionController } from '../../composables/useMotionController'
+import { useIntroLoader } from '../../composables/useIntroLoader'
 import homeData from '../../data/home.json'
 import aboutData from '../../data/about.json'
+
+const { isIntroLoaderComplete } = useIntroLoader()
+const motionController = useMotionController('whatIDo')
+const nuxtApp = useNuxtApp()
 
 // What I do items data
 const whatIDoItems = homeData.sections.whatIDo.items
@@ -686,8 +700,13 @@ function storeElementsOnMount() {
 }
 
 onMounted(() => {
-  // Register exit animation
-  registerExitAnimation('whatIDo', animateExit)
+  console.log('[WhatIDo] Component mounted, registering motion controller')
+  
+  // Register with motion controller
+  motionController.register({
+    enter: playEnter,
+    exit: playExit
+  })
   
   // Store elements immediately as fallback
   storeElementsOnMount()
@@ -781,45 +800,43 @@ const resolveEl = (maybeEl: any): HTMLElement | null => {
 function setupScrollAnimations() {
   if (import.meta.server) return
   
-  const nuxtApp = useNuxtApp()
   const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  // ScrollTrigger is available via the Nuxt GSAP plugin
+  const ScrollTrigger = (nuxtApp as any).$ScrollTrigger || (gsap as any).ScrollTrigger
   
-  if (!gsap) return
+  if (!gsap || !ScrollTrigger) {
+    console.warn('[WhatIDo] GSAP or ScrollTrigger not available')
+    return
+  }
   
-  // Import ScrollTrigger
-  import('gsap/ScrollTrigger').then((stModule) => {
-    const ScrollTrigger = stModule.default || stModule
-    if (ScrollTrigger && gsap.registerPlugin) {
-      gsap.registerPlugin(ScrollTrigger)
-    }
-    
-    nextTick(() => {
-      // Animate About Me box with inner content
-      createAboutMeReveal()
-      // Animate Social Box below About Me
-      createSocialBoxReveal()
-      // Animate Quick Facts box with inner content (slightly later)
-      createQuickFactsReveal()
-      // Animate Avatar Box with inner content
-      createAvatarBoxReveal()
-      // Animate What I Do box with inner content
-      createWhatIDoReveal()
-    })
-  }).catch(() => {
-    console.warn('ScrollTrigger not available')
+  // Cleanup existing ScrollTriggers
+  scrollTriggers.forEach((st) => {
+    if (st?.scrollTrigger) st.scrollTrigger.kill()
+    if (st?.kill) st.kill()
+  })
+  scrollTriggers = []
+  
+  nextTick(() => {
+    // Animate About Me box with inner content
+    createAboutMeReveal()
+    // Animate Social Box below About Me
+    createSocialBoxReveal()
+    // Animate Quick Facts box with inner content (slightly later)
+    createQuickFactsReveal()
+    // Animate Avatar Box with inner content
+    createAvatarBoxReveal()
+    // Animate What I Do box with inner content
+    createWhatIDoReveal()
   })
 }
 
 function createAboutMeReveal() {
-  const nuxtApp = useNuxtApp()
   const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
   const SplitText = nuxtApp.$SplitText as any
+  // ScrollTrigger is available via the Nuxt GSAP plugin
+  const ScrollTrigger = (nuxtApp as any).$ScrollTrigger || (gsap as any).ScrollTrigger
   
-  if (!gsap) return
-  
-  import('gsap/ScrollTrigger').then((stModule) => {
-    const ScrollTrigger = stModule.default || stModule
-    if (!ScrollTrigger) return
+  if (!gsap || !ScrollTrigger) return
     
     const box = resolveEl(aboutBoxRef.value)
     const titleComponent = aboutTitleRef.value as any
@@ -912,18 +929,14 @@ function createAboutMeReveal() {
     console.log('[WhatIDo] Stored About Me elements for exit')
     
     scrollTriggers.push(tl)
-  })
 }
 
 function createSocialBoxReveal() {
-  const nuxtApp = useNuxtApp()
   const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  // ScrollTrigger is available via the Nuxt GSAP plugin
+  const ScrollTrigger = (nuxtApp as any).$ScrollTrigger || (gsap as any).ScrollTrigger
   
-  if (!gsap) return
-  
-  import('gsap/ScrollTrigger').then((stModule) => {
-    const ScrollTrigger = stModule.default || stModule
-    if (!ScrollTrigger) return
+  if (!gsap || !ScrollTrigger) return
     
     const box = resolveEl(socialBoxRef.value)
     
@@ -968,19 +981,15 @@ function createSocialBoxReveal() {
     console.log('[WhatIDo] Stored Social Box element for exit')
     
     scrollTriggers.push(tl)
-  })
 }
 
 function createQuickFactsReveal() {
-  const nuxtApp = useNuxtApp()
   const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
   const SplitText = nuxtApp.$SplitText as any
+  // ScrollTrigger is available via the Nuxt GSAP plugin
+  const ScrollTrigger = (nuxtApp as any).$ScrollTrigger || (gsap as any).ScrollTrigger
   
-  if (!gsap) return
-  
-  import('gsap/ScrollTrigger').then((stModule) => {
-    const ScrollTrigger = stModule.default || stModule
-    if (!ScrollTrigger) return
+  if (!gsap || !ScrollTrigger) return
     
     const box = resolveEl(factsBoxRef.value)
     const titleComponent = factsTitleRef.value as any
@@ -1054,19 +1063,15 @@ function createQuickFactsReveal() {
     console.log('[WhatIDo] Stored Quick Facts elements for exit')
     
     scrollTriggers.push(tl)
-  })
 }
 
 function createAvatarBoxReveal() {
-  const nuxtApp = useNuxtApp()
   const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
   const SplitText = nuxtApp.$SplitText as any
+  // ScrollTrigger is available via the Nuxt GSAP plugin
+  const ScrollTrigger = (nuxtApp as any).$ScrollTrigger || (gsap as any).ScrollTrigger
   
-  if (!gsap) return
-  
-  import('gsap/ScrollTrigger').then((stModule) => {
-    const ScrollTrigger = stModule.default || stModule
-    if (!ScrollTrigger) return
+  if (!gsap || !ScrollTrigger) return
     
     const box = resolveEl(avatarBoxRef.value)
     const innerBox1 = resolveEl(innerBox1Ref.value)
@@ -1115,19 +1120,15 @@ function createAvatarBoxReveal() {
     console.log('[WhatIDo] Stored Avatar Box elements for exit')
     
     scrollTriggers.push(tl)
-  })
 }
 
 function createWhatIDoReveal() {
-  const nuxtApp = useNuxtApp()
   const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
   const SplitText = nuxtApp.$SplitText as any
+  // ScrollTrigger is available via the Nuxt GSAP plugin
+  const ScrollTrigger = (nuxtApp as any).$ScrollTrigger || (gsap as any).ScrollTrigger
   
-  if (!gsap) return
-  
-  import('gsap/ScrollTrigger').then((stModule) => {
-    const ScrollTrigger = stModule.default || stModule
-    if (!ScrollTrigger) return
+  if (!gsap || !ScrollTrigger) return
     
     const box = resolveEl(whatIDoBoxRef.value)
     const titleComponent = whatIDoTitleRef.value as any
@@ -1239,29 +1240,17 @@ function createWhatIDoReveal() {
     console.log('[WhatIDo] Stored What I Do elements for exit')
     
     scrollTriggers.push(tl)
-  })
 }
 
-// Exit animation - mirrors the enter animation for all boxes
-function animateExit(): Promise<void> {
-  console.log('[WhatIDo] animateExit called')
-  
-  return new Promise((resolve) => {
-    if (import.meta.server) {
-      console.log('[WhatIDo] SSR guard - resolving immediately')
-      resolve()
-      return
-    }
+/**
+ * Exit Animation Execution
+ * Resets to initial state after completion
+ */
+async function performExitAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  const SplitText = nuxtApp.$SplitText as any
 
-    const nuxtApp = useNuxtApp()
-    const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-    const SplitText = nuxtApp.$SplitText as any
-
-    if (!gsap) {
-      console.log('[WhatIDo] No GSAP - resolving immediately')
-      resolve()
-      return
-    }
+  if (!gsap) return
 
     // Use stored DOM elements (Vue refs are already cleaned up)
     const aboutBox = storedElements.aboutBox
@@ -1293,10 +1282,58 @@ function animateExit(): Promise<void> {
     const whatIDoCarousel = storedElements.whatIDoCarousel
     const whatIDoDots = storedElements.whatIDoDots
 
-    const tl = gsap.timeline({ 
+    const tl = gsap.timeline({
       onComplete: () => {
-        console.log('[WhatIDo] Exit animation timeline complete')
-        resolve()
+        // Cleanup splits
+        if (storedAboutTitleSplit?.revert) {
+          try { storedAboutTitleSplit.revert() } catch (e) {}
+        }
+        if (storedFactsTitleSplit?.revert) {
+          try { storedFactsTitleSplit.revert() } catch (e) {}
+        }
+        if (storedWhatIDoTitleSplit?.revert) {
+          try { storedWhatIDoTitleSplit.revert() } catch (e) {}
+        }
+        storedAboutTitleSplit = null
+        storedFactsTitleSplit = null
+        storedWhatIDoTitleSplit = null
+        
+        // Reset all boxes to initial enter state
+        if (aboutBox) gsap.set(aboutBox, { opacity: 0, scale: 0.95, y: 24, rotation: -2, visibility: 'inherit' })
+        if (socialBox) gsap.set(socialBox, { opacity: 0, scale: 0.95, y: 24, rotation: 2, visibility: 'inherit' })
+        if (factsBox) gsap.set(factsBox, { opacity: 0, scale: 0.95, y: 24, rotation: 2, visibility: 'inherit' })
+        if (avatarBox) gsap.set(avatarBox, { opacity: 0, scale: 0.95, y: 24, rotation: -2, visibility: 'inherit' })
+        if (whatIDoBox) gsap.set(whatIDoBox, { opacity: 0, scale: 0.95, y: 24, rotation: -2, visibility: 'inherit' })
+        
+        // Reset content elements
+        if (aboutContent) gsap.set(aboutContent, { opacity: 0, y: 16, visibility: 'inherit' })
+        if (aboutMeta) gsap.set(aboutMeta, { opacity: 0, y: 16, visibility: 'inherit' })
+        if (aboutLinks) gsap.set(aboutLinks, { opacity: 0, y: 16, visibility: 'inherit' })
+        if (factsContent) {
+          const factRows = factsContent.querySelectorAll('.fact-row')
+          if (factRows.length > 0) {
+            gsap.set(Array.from(factRows), { opacity: 0, y: 12, visibility: 'inherit' })
+          }
+        }
+        if (innerBox1) gsap.set(innerBox1, { opacity: 0, scale: 0.8, visibility: 'inherit' })
+        if (innerBox2) gsap.set(innerBox2, { opacity: 0, scale: 0.8, visibility: 'inherit' })
+        if (avatarImage) gsap.set(avatarImage, { opacity: 0, scale: 0.8, visibility: 'inherit' })
+        if (whatIDoControls) gsap.set(whatIDoControls, { opacity: 0, y: 15, scale: 0.9, visibility: 'inherit' })
+        if (whatIDoCarousel) {
+          const carouselItems = whatIDoCarousel.querySelectorAll('.carousel-item')
+          if (carouselItems.length > 0) {
+            gsap.set(Array.from(carouselItems), { opacity: 0, scale: 0.9, y: 20, visibility: 'inherit' })
+          }
+        }
+        if (whatIDoDots) gsap.set(whatIDoDots, { opacity: 0, y: 15, visibility: 'inherit' })
+        if (socialBox) {
+          const socialLinks = socialBox.querySelectorAll('.social-icon-link')
+          if (socialLinks.length > 0) {
+            gsap.set(Array.from(socialLinks), { opacity: 0, scale: 0.8, visibility: 'inherit' })
+          }
+        }
+        
+        console.log('[WhatIDo] Exit complete - all elements reset to initial enter state')
       }
     })
 
@@ -1412,29 +1449,369 @@ function animateExit(): Promise<void> {
       }, containerDelay)
     }
 
-    // Cleanup splits
-    tl.call(() => {
-      if (storedAboutTitleSplit?.revert) {
-        try { storedAboutTitleSplit.revert() } catch (e) {}
-      }
-      if (storedFactsTitleSplit?.revert) {
-        try { storedFactsTitleSplit.revert() } catch (e) {}
-      }
-      if (storedWhatIDoTitleSplit?.revert) {
-        try { storedWhatIDoTitleSplit.revert() } catch (e) {}
-      }
-      storedAboutTitleSplit = null
-      storedFactsTitleSplit = null
-      storedWhatIDoTitleSplit = null
-    })
-  })
+    await tl.then()
 }
 
-// Expose the exit animation method for page transitions
-defineExpose({ animateExit })
+/**
+ * Enter Animation Execution
+ * Animates all boxes and their content into view
+ */
+async function performEnterAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  const SplitText = nuxtApp.$SplitText as any
+  if (!gsap) {
+    console.warn('[WhatIDo] GSAP not available for enter animation')
+    return
+  }
+
+  // Wait for elements to be ready - retry if needed
+  let retries = 0
+  while (retries < 10) {
+    await nextTick()
+    const aboutBox = resolveEl(aboutBoxRef.value)
+    if (aboutBox) break
+    await new Promise(resolve => setTimeout(resolve, 50))
+    retries++
+  }
+
+  // Get all elements
+  const aboutBox = resolveEl(aboutBoxRef.value)
+  const socialBox = resolveEl(socialBoxRef.value)
+  const factsBox = resolveEl(factsBoxRef.value)
+  const avatarBox = resolveEl(avatarBoxRef.value)
+  const whatIDoBox = resolveEl(whatIDoBoxRef.value)
+
+  console.log('[WhatIDo] Enter animation - elements found:', {
+    aboutBox: !!aboutBox,
+    socialBox: !!socialBox,
+    factsBox: !!factsBox,
+    avatarBox: !!avatarBox,
+    whatIDoBox: !!whatIDoBox
+  })
+
+  // If no boxes found, something is wrong
+  if (!aboutBox && !socialBox && !factsBox && !avatarBox && !whatIDoBox) {
+    console.error('[WhatIDo] No boxes found for enter animation!')
+    return
+  }
+
+  const aboutTitleComponent = aboutTitleRef.value as any
+  const aboutTitle = aboutTitleComponent?.el || aboutTitleComponent?.$el || (aboutBox?.querySelector('h2') as HTMLElement)
+  const aboutContent = aboutContentRef.value
+  const aboutMeta = aboutMetaRef.value
+  const aboutLinks = aboutLinksRef.value
+
+  const factsTitleComponent = factsTitleRef.value as any
+  const factsTitle = factsTitleComponent?.el || factsTitleComponent?.$el || (factsBox?.querySelector('h3') as HTMLElement)
+  const factsContent = factsContentRef.value
+
+  const whatIDoTitleComponent = whatIDoTitleRef.value as any
+  const whatIDoTitle = whatIDoTitleComponent?.el || whatIDoTitleComponent?.$el || (whatIDoBox?.querySelector('h2') as HTMLElement)
+  const whatIDoControls = whatIDoControlsRef.value
+  const whatIDoCarousel = whatIDoCarouselRef.value
+  const whatIDoDots = whatIDoDotsRef.value
+
+  const innerBox1 = resolveEl(innerBox1Ref.value)
+  const innerBox2 = resolveEl(innerBox2Ref.value)
+  const avatarImage = avatarImageRef.value
+
+  // Store elements
+  storedElements = {
+    aboutBox,
+    socialBox,
+    factsBox,
+    avatarBox,
+    whatIDoBox,
+    aboutContent,
+    aboutMeta,
+    aboutLinks,
+    factsContent,
+    innerBox1,
+    innerBox2,
+    avatarImage,
+    whatIDoControls,
+    whatIDoCarousel,
+    whatIDoDots
+  }
+
+  const masterTl = gsap.timeline()
+
+  // 1. About Me Box
+  if (aboutBox) {
+    // Try to get title if not already found
+    const aboutTitleFinal = aboutTitle || (aboutBox.querySelector('h2') as HTMLElement)
+    
+    console.log('[WhatIDo] About title found:', !!aboutTitleFinal, 'from ref:', !!aboutTitle, 'from query:', !!(aboutBox.querySelector('h2')))
+    
+    let titleSplit: any = null
+    if (aboutTitleFinal) {
+      try {
+        if (SplitText) {
+          // Ensure title is visible before splitting
+          gsap.set(aboutTitleFinal, { lineHeight: '0.9', visibility: 'inherit', opacity: 1 })
+          titleSplit = new SplitText(aboutTitleFinal, {
+            type: 'chars',
+            mask: 'chars',
+            smartWrap: true,
+            charsClass: 'char++',
+          })
+          if (titleSplit.chars?.length > 0) {
+            titleSplit.chars.forEach((char: HTMLElement) => {
+              gsap.set(char, { opacity: 0, yPercent: 120, rotationX: -90, lineHeight: '0.9', visibility: 'inherit' })
+            })
+            console.log('[WhatIDo] About title split created with', titleSplit.chars.length, 'chars')
+          } else {
+            console.warn('[WhatIDo] About title split created but no chars found')
+          }
+        } else {
+          console.warn('[WhatIDo] SplitText not available')
+        }
+      } catch (e) {
+        console.warn('[WhatIDo] Failed to create About title split:', e)
+        titleSplit = null
+      }
+    }
+    storedAboutTitleSplit = titleSplit
+
+    gsap.set(aboutBox, { opacity: 0, scale: 0.95, y: 24, rotation: -2, visibility: 'inherit' })
+    masterTl.to(aboutBox, { opacity: 1, scale: 1, y: 0, rotation: 0, duration: 0.6, ease: 'power3.out' }, 0)
+    
+    if (titleSplit?.chars && titleSplit.chars.length > 0) {
+      console.log('[WhatIDo] Animating About title with SplitText,', titleSplit.chars.length, 'chars')
+      masterTl.to(titleSplit.chars, {
+        opacity: 1, yPercent: 0, rotationX: 0,
+        duration: 0.5, stagger: { amount: 0.3, from: 'start' }, ease: 'power3.out'
+      }, 0.3)
+    } else if (aboutTitleFinal) {
+      // Fallback: animate title without SplitText
+      console.log('[WhatIDo] Using fallback animation for About title')
+      gsap.set(aboutTitleFinal, { opacity: 0, y: 20, visibility: 'inherit' })
+      masterTl.to(aboutTitleFinal, { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }, 0.3)
+    } else {
+      console.warn('[WhatIDo] About title not found for animation')
+    }
+    
+    if (aboutContent) {
+      gsap.set(aboutContent, { opacity: 0, y: 16, visibility: 'inherit' })
+      masterTl.to(aboutContent, { opacity: 1, y: 0, duration: 0.5, ease: 'power2.out' }, 0.4)
+    }
+    if (aboutMeta) {
+      gsap.set(aboutMeta, { opacity: 0, y: 16, visibility: 'inherit' })
+      masterTl.to(aboutMeta, { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }, 0.4)
+    }
+    if (aboutLinks) {
+      gsap.set(aboutLinks, { opacity: 0, y: 16, visibility: 'inherit' })
+      masterTl.to(aboutLinks, { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }, 0.4)
+    }
+  } else {
+    console.warn('[WhatIDo] About box not found, skipping')
+  }
+
+  // 2. Social Box
+  if (socialBox) {
+    const socialLinks = socialBox.querySelectorAll('.social-icon-link')
+    gsap.set(socialBox, { opacity: 0, scale: 0.95, y: 24, rotation: 2, visibility: 'inherit' })
+    masterTl.to(socialBox, { opacity: 1, scale: 1, y: 0, rotation: 0, duration: 0.6, ease: 'power3.out' }, 0.1)
+    if (socialLinks.length > 0) {
+      gsap.set(Array.from(socialLinks), { opacity: 0, scale: 0.8, visibility: 'inherit' })
+      masterTl.to(Array.from(socialLinks), {
+        opacity: 1, scale: 1, duration: 0.4, stagger: 0.05, ease: 'back.out(1.2)'
+      }, 0.4)
+    }
+  }
+
+  // 3. Quick Facts Box
+  if (factsBox) {
+    // Try to get title if not already found
+    const factsTitleFinal = factsTitle || (factsBox.querySelector('h3') as HTMLElement)
+    
+    console.log('[WhatIDo] Facts title found:', !!factsTitleFinal, 'from ref:', !!factsTitle, 'from query:', !!(factsBox.querySelector('h3')))
+    
+    let titleSplit: any = null
+    if (factsTitleFinal) {
+      try {
+        if (SplitText) {
+          gsap.set(factsTitleFinal, { lineHeight: '0.9' })
+          titleSplit = new SplitText(factsTitleFinal, {
+            type: 'chars',
+            mask: 'chars',
+            smartWrap: true,
+            charsClass: 'char++',
+          })
+          if (titleSplit.chars?.length > 0) {
+            titleSplit.chars.forEach((char: HTMLElement) => {
+              gsap.set(char, { opacity: 0, yPercent: 120, rotationX: -90, lineHeight: '0.9', visibility: 'inherit' })
+            })
+            console.log('[WhatIDo] About title split created with', titleSplit.chars.length, 'chars')
+          }
+        }
+      } catch (e) {
+        console.warn('[WhatIDo] Failed to create Facts title split:', e)
+        titleSplit = null
+      }
+    }
+    storedFactsTitleSplit = titleSplit
+
+    gsap.set(factsBox, { opacity: 0, scale: 0.95, y: 24, rotation: 2, visibility: 'inherit' })
+    masterTl.to(factsBox, { opacity: 1, scale: 1, y: 0, rotation: 0, duration: 0.6, ease: 'power3.out' }, 0.2)
+    
+    if (titleSplit?.chars && titleSplit.chars.length > 0) {
+      console.log('[WhatIDo] Animating Facts title with SplitText,', titleSplit.chars.length, 'chars')
+      masterTl.to(titleSplit.chars, {
+        opacity: 1, yPercent: 0, rotationX: 0,
+        duration: 0.5, stagger: { amount: 0.3, from: 'start' }, ease: 'power3.out'
+      }, 0.5)
+    } else if (factsTitleFinal) {
+      // Fallback: animate title without SplitText
+      console.log('[WhatIDo] Using fallback animation for Facts title')
+      gsap.set(factsTitleFinal, { opacity: 0, y: 20, visibility: 'inherit' })
+      masterTl.to(factsTitleFinal, { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }, 0.5)
+    } else {
+      console.warn('[WhatIDo] Facts title not found for animation')
+    }
+    
+    if (factsContent) {
+      const factRows = factsContent.querySelectorAll('.fact-row')
+      if (factRows.length > 0) {
+        gsap.set(Array.from(factRows), { opacity: 0, y: 12, visibility: 'inherit' })
+        masterTl.to(Array.from(factRows), {
+          opacity: 1, y: 0, duration: 0.4, stagger: 0.05, ease: 'power2.out'
+        }, 0.6)
+      }
+    }
+  }
+
+  // 4. Avatar Box
+  if (avatarBox) {
+    gsap.set(avatarBox, { opacity: 0, scale: 0.95, y: 24, rotation: -2, visibility: 'inherit' })
+    masterTl.to(avatarBox, { opacity: 1, scale: 1, y: 0, rotation: 0, duration: 0.6, ease: 'power3.out' }, 0.3)
+    
+    const avatarInners = [innerBox1, innerBox2, avatarImage].filter(Boolean)
+    if (avatarInners.length > 0) {
+      gsap.set(avatarInners, { opacity: 0, scale: 0.8, visibility: 'inherit' })
+      masterTl.to(avatarInners, {
+        opacity: 1, scale: 1, duration: 0.4, stagger: 0.08, ease: 'back.out(1.2)'
+      }, 0.5)
+    }
+  }
+
+  // 5. What I Do Box
+  if (whatIDoBox) {
+    // Try to get title if not already found
+    const whatIDoTitleFinal = whatIDoTitle || (whatIDoBox.querySelector('h2') as HTMLElement)
+    
+    console.log('[WhatIDo] WhatIDo title found:', !!whatIDoTitleFinal, 'from ref:', !!whatIDoTitle, 'from query:', !!(whatIDoBox.querySelector('h2')))
+    
+    let titleSplit: any = null
+    if (whatIDoTitleFinal) {
+      try {
+        if (SplitText) {
+          gsap.set(whatIDoTitleFinal, { lineHeight: '0.9' })
+          titleSplit = new SplitText(whatIDoTitleFinal, {
+            type: 'chars',
+            mask: 'chars',
+            smartWrap: true,
+            charsClass: 'char++',
+          })
+          if (titleSplit.chars?.length > 0) {
+            titleSplit.chars.forEach((char: HTMLElement) => {
+              gsap.set(char, { opacity: 0, yPercent: 120, rotationX: -90, lineHeight: '0.9', visibility: 'inherit' })
+            })
+            console.log('[WhatIDo] About title split created with', titleSplit.chars.length, 'chars')
+          }
+        }
+      } catch (e) {
+        console.warn('[WhatIDo] Failed to create WhatIDo title split:', e)
+        titleSplit = null
+      }
+    }
+    storedWhatIDoTitleSplit = titleSplit
+
+    gsap.set(whatIDoBox, { opacity: 0, scale: 0.95, y: 24, rotation: -2, visibility: 'inherit' })
+    masterTl.to(whatIDoBox, { opacity: 1, scale: 1, y: 0, rotation: 0, duration: 0.6, ease: 'power3.out' }, 0.4)
+    
+    if (titleSplit?.chars && titleSplit.chars.length > 0) {
+      console.log('[WhatIDo] Animating WhatIDo title with SplitText,', titleSplit.chars.length, 'chars')
+      masterTl.to(titleSplit.chars, {
+        opacity: 1, yPercent: 0, rotationX: 0,
+        duration: 0.5, stagger: { amount: 0.3, from: 'start' }, ease: 'power3.out'
+      }, 0.7)
+    } else if (whatIDoTitleFinal) {
+      // Fallback: animate title without SplitText
+      console.log('[WhatIDo] Using fallback animation for WhatIDo title')
+      gsap.set(whatIDoTitleFinal, { opacity: 0, y: 20, visibility: 'inherit' })
+      masterTl.to(whatIDoTitleFinal, { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }, 0.7)
+    } else {
+      console.warn('[WhatIDo] WhatIDo title not found for animation. Title element:', whatIDoTitleFinal, 'Box:', whatIDoBox)
+    }
+    
+    if (whatIDoControls) {
+      gsap.set(whatIDoControls, { opacity: 0, y: 15, scale: 0.9, visibility: 'inherit' })
+      masterTl.to(whatIDoControls, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: 'power2.out' }, 0.8)
+    }
+    if (whatIDoCarousel) {
+      const carouselItems = whatIDoCarousel.querySelectorAll('.carousel-item')
+      if (carouselItems.length > 0) {
+        gsap.set(Array.from(carouselItems), { opacity: 0, scale: 0.9, y: 20, visibility: 'inherit' })
+        masterTl.to(Array.from(carouselItems), {
+          opacity: 1, scale: 1, y: 0, duration: 0.4, stagger: 0.03, ease: 'power2.out'
+        }, 0.8)
+      }
+    }
+    if (whatIDoDots) {
+      gsap.set(whatIDoDots, { opacity: 0, y: 15, visibility: 'inherit' })
+      masterTl.to(whatIDoDots, { opacity: 1, y: 0, duration: 0.3, ease: 'power2.out' }, 0.9)
+    }
+  }
+
+  // Ensure timeline has at least one animation
+  if (masterTl.duration() === 0) {
+    console.warn('[WhatIDo] Timeline is empty - no animations added')
+    // Fallback: just show all boxes immediately
+    const allBoxes = [aboutBox, socialBox, factsBox, avatarBox, whatIDoBox].filter(Boolean) as HTMLElement[]
+    if (allBoxes.length > 0) {
+      gsap.set(allBoxes, { opacity: 1, scale: 1, y: 0, rotation: 0, visibility: 'inherit' })
+    }
+  } else {
+    try {
+      await masterTl.then()
+      console.log('[WhatIDo] Enter animation complete')
+    } catch (e) {
+      console.error('[WhatIDo] Enter animation error:', e)
+      // Fallback: show elements anyway
+      const allBoxes = [aboutBox, socialBox, factsBox, avatarBox, whatIDoBox].filter(Boolean) as HTMLElement[]
+      if (allBoxes.length > 0) {
+        gsap.set(allBoxes, { opacity: 1, scale: 1, y: 0, rotation: 0, visibility: 'inherit' })
+      }
+    }
+  }
+  
+  // Re-establish ScrollTrigger after enter animation completes
+  setupScrollAnimations()
+}
+
+/**
+ * Public interface methods
+ */
+async function playEnter(): Promise<void> {
+  console.log('[WhatIDo] playEnter called')
+  await performEnterAnimation()
+}
+
+async function playExit(): Promise<void> {
+  console.log('[WhatIDo] playExit called')
+  if (!storedElements.aboutBox) {
+    console.warn('[WhatIDo] playExit called but no elements stored')
+    return
+  }
+  await performExitAnimation()
+}
 
 onUnmounted(() => {
-  unregisterExitAnimation('whatIDo')
+  console.log('[WhatIDo] Component unmounting, unregistering motion controller')
+  
+  // Unregister from motion controller
+  motionController.unregister()
   
   window.removeEventListener('resize', updateItemsPerView)
   stopAutoplay()

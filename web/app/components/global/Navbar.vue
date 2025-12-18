@@ -23,7 +23,8 @@
         </NuxtLink>
       </nav>
 
-      <div ref="actionsRef" class="space-x-5 opacity-0 -translate-y-4">
+      <div ref="actionsRef" class="flex items-center gap-3 opacity-0 -translate-y-4">
+        <UiMenuButton />
         <ThemeToggle />
         <!-- <UiButton to="/auth" class="shrink-0">Login</UiButton> -->
       </div>
@@ -36,9 +37,15 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { useNuxtApp } from '#app'
+import { useAnimationState } from '../../composables/useAnimationState'
 
 const route = useRoute()
-const isMobileMenuOpen = ref(false)
+const animationState = useAnimationState()
+// Connect to animation state for menu
+const isMobileMenuOpen = computed({
+  get: () => animationState.isMenuOpen.value,
+  set: (value) => animationState.setMenuOpen(value)
+})
 
 // Refs for animation
 const headerRef = ref<HTMLElement | null>(null)

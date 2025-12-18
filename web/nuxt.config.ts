@@ -56,9 +56,6 @@ export default defineNuxtConfig({
     '@hypernym/nuxt-gsap'
   ],
   app: {
-    pageTransition: {
-      name: 'page',
-      mode: 'out-in',
-    },
+    pageTransition: false, // Disabled - handled by transitions.client.ts plugin
   }
 })

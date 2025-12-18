@@ -165,7 +165,7 @@
                 :alt="featuredProjects[3].title"
                 class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
               />
-              <div class="absolute inset-0 bg-linear-to-trom-black/80 via-black/40 to-transparent" />
+              <div class="absolute inset-0 bg-linear-to-t from-black/80 via-black/40 to-transparent" />
             </div>
             <div class="relative z-10 w-full">
               <div class="flex items-center gap-2 mb-2">
@@ -229,11 +229,25 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, nextTick } from 'vue'
+/**
+ * FeaturedWork Component - Motion Controller Integration
+ * 
+ * Uses the same animation architecture as Hero:
+ * - playEnter() and playExit() methods
+ * - Registers with motion controller
+ * - Works with menu toggle and page transitions
+ */
+
+import { ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useNuxtApp } from '#app'
-import { registerExitAnimation, unregisterExitAnimation } from '../../composables/usePageExitAnimations'
+import { useMotionController } from '../../composables/useMotionController'
+import { useIntroLoader } from '../../composables/useIntroLoader'
 import type { Project } from '~/../../shared/types'
 import homeData from '../../data/home.json'
+
+const { isIntroLoaderComplete } = useIntroLoader()
+const motionController = useMotionController('featuredWork')
+const nuxtApp = useNuxtApp()
 
 const config = useRuntimeConfig()
 const apiBase = config.public.apiBase
@@ -257,7 +271,7 @@ let storedElements: {
 }
 
 // Fetch featured projects
-const { data: projects, pending, error } = await useFetch<Project[]>(
+const { data: projects, pending, error } = useFetch<Project[]>(
   `${apiBase}/api/projects/featured`,
   {
     default: () => [],
@@ -306,18 +320,22 @@ const resolveEl = (maybeEl: any): HTMLElement | null => {
 function setupScrollAnimation() {
   if (import.meta.server) return
   
-  const nuxtApp = useNuxtApp()
   const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
   const SplitText = nuxtApp.$SplitText as any
+  // ScrollTrigger is available via the Nuxt GSAP plugin
+  const ScrollTrigger = (nuxtApp as any).$ScrollTrigger || (gsap as any).ScrollTrigger
   
-  if (!gsap) return
+  if (!gsap || !ScrollTrigger) {
+    console.warn('[FeaturedWork] GSAP or ScrollTrigger not available')
+    return
+  }
   
-  // Import ScrollTrigger
-  import('gsap/ScrollTrigger').then((stModule) => {
-    const ScrollTrigger = stModule.default || stModule
-    if (ScrollTrigger && gsap.registerPlugin) {
-      gsap.registerPlugin(ScrollTrigger)
-    }
+  // Cleanup existing ScrollTriggers
+  scrollTriggers.forEach((st) => {
+    if (st?.scrollTrigger) st.scrollTrigger.kill()
+    if (st?.kill) st.kill()
+  })
+  scrollTriggers = []
     
     nextTick(() => {
       const box = resolveEl(sectionBoxRef.value)
@@ -451,57 +469,39 @@ function setupScrollAnimation() {
       
       scrollTriggers.push(tl)
     })
-  }).catch(() => {
-    console.warn('ScrollTrigger not available')
-  })
 }
 
-// Exit animation - mirrors the enter animation
-function animateExit(): Promise<void> {
-  console.log('[FeaturedWork] animateExit called')
-  
-  return new Promise((resolve) => {
-    if (import.meta.server) {
-      console.log('[FeaturedWork] SSR guard - resolving immediately')
-      resolve()
-      return
-    }
+/**
+ * Exit Animation Execution
+ * Resets to initial state after completion
+ */
+async function performExitAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  const SplitText = nuxtApp.$SplitText as any
 
-    const nuxtApp = useNuxtApp()
-    const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-    const SplitText = nuxtApp.$SplitText as any
+  if (!gsap || !storedElements.box) return
 
-    if (!gsap) {
-      console.log('[FeaturedWork] No GSAP - resolving immediately')
-      resolve()
-      return
-    }
+  const { box, title, desc } = storedElements
 
-    // Use stored DOM elements (Vue refs are already cleaned up)
-    const box = storedElements.box
-    const title = storedElements.title
-    const desc = storedElements.desc
-
-    console.log('[FeaturedWork] Using stored elements:', { 
-      box: !!box, 
-      title: !!title, 
-      desc: !!desc,
-      storedTitleSplit: !!storedTitleSplit,
-      storedDescSplit: !!storedDescSplit
-    })
-
-    if (!box) {
-      console.log('[FeaturedWork] No stored box - resolving immediately')
-      resolve()
-      return
-    }
-
-    const tl = gsap.timeline({ 
-      onComplete: () => {
-        console.log('[FeaturedWork] Exit animation timeline complete')
-        resolve()
+  const tl = gsap.timeline({
+    onComplete: () => {
+      // Cleanup splits
+      if (storedTitleSplit?.revert) {
+        try { storedTitleSplit.revert() } catch (e) {}
       }
-    })
+      if (storedDescSplit?.revert) {
+        try { storedDescSplit.revert() } catch (e) {}
+      }
+      storedTitleSplit = null
+      storedDescSplit = null
+      
+      // Reset to initial enter state
+      gsap.set(box, { opacity: 0, scale: 0.95, y: 24, visibility: 'inherit' })
+      if (title) gsap.set(title, { opacity: 0, y: 20, visibility: 'inherit' })
+      if (desc) gsap.set(desc, { opacity: 0, y: 10, visibility: 'inherit' })
+      console.log('[FeaturedWork] Elements reset to initial enter state')
+    }
+  })
 
     const contentDuration = 0.5
     const contentStagger = 0.2
@@ -612,26 +612,160 @@ function animateExit(): Promise<void> {
       ease: 'power2.in'
     }, containerDelay)
 
-    // Cleanup splits
-    tl.call(() => {
-      if (titleSplit && titleSplit.revert) {
-        try { titleSplit.revert() } catch (e) {}
-      }
-      if (descSplit && descSplit.revert) {
-        try { descSplit.revert() } catch (e) {}
-      }
-      storedTitleSplit = null
-      storedDescSplit = null
-    })
-  })
+    await tl.then()
 }
 
-// Expose the exit animation method for page transitions
-defineExpose({ animateExit })
+/**
+ * Enter Animation Execution
+ * (Extracted from ScrollTrigger setup)
+ */
+async function performEnterAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  const SplitText = nuxtApp.$SplitText as any
+  if (!gsap) return
+
+  const box = resolveEl(sectionBoxRef.value)
+  const titleComponent = sectionTitleRef.value as any
+  const title = titleComponent?.el || titleComponent?.$el || (box?.querySelector('h2') as HTMLElement)
+  const desc = sectionDescRef.value
+
+  if (!box || !title || !desc) {
+    console.error('[FeaturedWork] Elements not ready for enter animation')
+    return
+  }
+
+  storedElements = { box, title, desc }
+
+  // Cleanup old splits if they exist
+  if (storedTitleSplit?.revert) {
+    try { storedTitleSplit.revert() } catch (e) {}
+  }
+  if (storedDescSplit?.revert) {
+    try { storedDescSplit.revert() } catch (e) {}
+  }
+
+  // Create splits with error handling
+  let titleSplit: any = null
+  let descSplit: any = null
+  
+  try {
+    if (title && SplitText) {
+      titleSplit = new SplitText(title, { type: 'chars', mask: 'chars', smartWrap: true, charsClass: 'char++' })
+      if (titleSplit?.chars) {
+        gsap.set(titleSplit.chars, { opacity: 0, yPercent: 120, rotationX: -90 })
+      }
+    }
+  } catch (e) {
+    console.warn('[FeaturedWork] Failed to create title split:', e)
+    titleSplit = null
+  }
+
+  try {
+    if (desc && SplitText) {
+      descSplit = new SplitText(desc, { type: 'lines', mask: 'lines', smartWrap: true, linesClass: 'line++' })
+      if (descSplit?.lines) {
+        gsap.set(descSplit.lines, { opacity: 0, yPercent: 100 })
+      }
+    }
+  } catch (e) {
+    console.warn('[FeaturedWork] Failed to create desc split:', e)
+    descSplit = null
+  }
+
+  storedTitleSplit = titleSplit
+  storedDescSplit = descSplit
+
+  const tl = gsap.timeline()
+
+  // Box comes in - this MUST complete
+  // Reset to initial state first (ensure no leftover rotation from exit)
+  gsap.set(box, { 
+    opacity: 0, 
+    scale: 0.95, 
+    y: 24, 
+    rotation: 0,
+    visibility: 'inherit'
+  })
+  
+  // Animate to final state - use fromTo to ensure clean animation
+  tl.fromTo(box, 
+    { opacity: 0, scale: 0.95, y: 24, rotation: 0 },
+    { 
+      opacity: 1, 
+      scale: 1, 
+      y: 0, 
+      rotation: 0,
+      duration: 0.6, 
+      ease: 'power3.out'
+    }
+  )
+
+  // Title
+  if (titleSplit?.chars && titleSplit.chars.length > 0) {
+    tl.to(title, { opacity: 1, duration: 0.001 }, '-=0.3')
+    tl.to(titleSplit.chars, { 
+      opacity: 1, 
+      yPercent: 0, 
+      rotationX: 0, 
+      duration: 0.5, 
+      stagger: { amount: 0.3, from: 'start' }, 
+      ease: 'power3.out' 
+    }, '-=0.3')
+  } else {
+    gsap.set(title, { opacity: 0, y: 20 })
+    tl.to(title, { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }, '-=0.2')
+  }
+
+  // Description
+  if (descSplit?.lines && descSplit.lines.length > 0) {
+    tl.to(desc, { opacity: 1, duration: 0.001 }, '-=0.25')
+    tl.to(descSplit.lines, { 
+      opacity: 1, 
+      yPercent: 0, 
+      duration: 0.5, 
+      stagger: { amount: 0.2, from: 'start' }, 
+      ease: 'power2.out' 
+    }, '-=0.3')
+  } else {
+    gsap.set(desc, { opacity: 0, y: 10 })
+    tl.to(desc, { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }, '-=0.2')
+  }
+
+  // Ensure timeline completes
+  await tl.then()
+  
+  console.log('[FeaturedWork] Enter animation complete')
+  
+  // Re-establish ScrollTrigger after enter animation completes
+  // This ensures scroll-based animations work after menu toggle
+  setupScrollAnimation()
+}
+
+/**
+ * Public interface methods
+ */
+async function playEnter(): Promise<void> {
+  console.log('[FeaturedWork] playEnter called')
+  await performEnterAnimation()
+}
+
+async function playExit(): Promise<void> {
+  console.log('[FeaturedWork] playExit called')
+  if (!storedElements.box) {
+    console.warn('[FeaturedWork] playExit called but no elements stored')
+    return
+  }
+  await performExitAnimation()
+}
 
 onMounted(() => {
-  // Register exit animation
-  registerExitAnimation('featuredWork', animateExit)
+  console.log('[FeaturedWork] Component mounted, registering motion controller')
+  
+  // Register with motion controller
+  motionController.register({
+    enter: playEnter,
+    exit: playExit
+  })
   
   // Store elements immediately as fallback (in case ScrollTrigger hasn't fired)
   nextTick(() => {
@@ -650,7 +784,10 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  unregisterExitAnimation('featuredWork')
+  console.log('[FeaturedWork] Component unmounting, unregistering motion controller')
+  
+  // Unregister from motion controller
+  motionController.unregister()
   
   // Cleanup ScrollTriggers
   scrollTriggers.forEach((st) => {
