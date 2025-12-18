@@ -35,7 +35,7 @@
             </div>
 
             <!-- Paragraph -->
-            <div ref="paragraphWrapperRef" class="overflow-hidden mb-8">
+            <div class="overflow-hidden mb-8">
               <p 
                 ref="paragraphRef"
                 class="text-base sm:text-lg md:text-xl text-muted-foreground max-w-xl leading-relaxed opacity-0"
@@ -45,7 +45,7 @@
             </div>
 
             <!-- CTA Buttons -->
-            <div ref="ctaRef" class="flex flex-col md:flex-row w-full md:justify-between md:items-center gap-6">
+            <div class="flex flex-col md:flex-row w-full md:justify-between md:items-center gap-6">
               <div class='flex flex-wrap items-center gap-3 sm:gap-4'>
                 <div ref="primaryBtnRef" class="opacity-0 scale-80 translate-y-8 -rotate-5">
                   <UiButton :to="homeData.sections.hero.primaryButton.to" variant="primary" size="lg" class="flex items-center gap-2 text-sm sm:text-base">
@@ -78,32 +78,33 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, onBeforeUnmount, watch, nextTick } from 'vue'
+/**
+ * Hero Component - Reusable Animation Architecture
+ * 
+ * This component demonstrates the new animation architecture where:
+ * - Animations are stateful behaviors, not lifecycle side-effects
+ * - playEnter() and playExit() can be called from multiple sources
+ * - Animations are idempotent and replayable
+ * - No state is "consumed" after first run
+ * 
+ * Architecture:
+ * 1. Motion Controller (useMotionController) - Orchestrates when to play
+ * 2. Animation Execution (performEnterAnimation/performExitAnimation) - How to animate
+ * 3. Central State (useAnimationState) - Tracks global animation state
+ * 
+ * This scales to other components by:
+ * - Registering unique IDs with useMotionController
+ * - Defining enter/exit animation functions
+ * - Calling playEnter/playExit from any trigger source
+ */
+
+import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useNuxtApp } from '#app'
 import { useIntroLoader } from '../../composables/useIntroLoader'
-import { registerExitAnimation, unregisterExitAnimation } from '../../composables/usePageExitAnimations'
+import { useMotionController } from '../../composables/useMotionController'
 import homeData from '../../data/home.json'
 
-const { isIntroLoaderComplete } = useIntroLoader()
-
-const bentoBoxRef = ref<any>(null)
-const badgeRef = ref<HTMLElement | null>(null)
-const titleWrapperRef = ref<HTMLElement | null>(null)
-const titleRef = ref<any>(null)
-const paragraphWrapperRef = ref<HTMLElement | null>(null)
-const paragraphRef = ref<HTMLElement | null>(null)
-const primaryBtnRef = ref<HTMLElement | null>(null)
-const secondaryBtnRef = ref<HTMLElement | null>(null)
-const statusRef = ref<HTMLElement | null>(null)
-const ctaRef = ref<HTMLElement | null>(null)
-
-let hasAnimated = false
-// Store SplitText instances for exit animation
-let storedTitleSplit: any = null
-let storedParagraphSplit: any = null
-
-// Store actual DOM elements (not Vue refs) for exit animation
-let storedElements: {
+interface HeroElements {
   bentoBox: HTMLElement | null
   badge: HTMLElement | null
   title: HTMLElement | null
@@ -111,7 +112,43 @@ let storedElements: {
   primaryBtn: HTMLElement | null
   secondaryBtn: HTMLElement | null
   status: HTMLElement | null
-} = {
+}
+
+interface HeroSplits {
+  titleSplit: any
+  paragraphSplit: any
+}
+
+const { isIntroLoaderComplete } = useIntroLoader()
+const motionController = useMotionController('hero')
+const nuxtApp = useNuxtApp()
+
+// Refs
+const bentoBoxRef = ref<any>(null)
+const badgeRef = ref<HTMLElement | null>(null)
+const titleWrapperRef = ref<HTMLElement | null>(null)
+const titleRef = ref<any>(null)
+const paragraphRef = ref<HTMLElement | null>(null)
+const primaryBtnRef = ref<HTMLElement | null>(null)
+const secondaryBtnRef = ref<HTMLElement | null>(null)
+const statusRef = ref<HTMLElement | null>(null)
+
+/**
+ * Animation State Management
+ * 
+ * Why animations re-enter correctly:
+ * - Elements are reset to initial state after each exit
+ * - playEnter() checks and prepares elements before animating
+ * - No dependency on hasAnimated flag - can run indefinitely
+ * 
+ * How this scales:
+ * - Other components use the same pattern
+ * - Register with unique ID via useMotionController
+ * - Define performEnter/performExit specific to component
+ * - Call playEnter/playExit from anywhere
+ */
+let storedSplits: HeroSplits | null = null
+let storedElements: HeroElements = {
   bentoBox: null,
   badge: null,
   title: null,
@@ -121,51 +158,50 @@ let storedElements: {
   status: null
 }
 
-function animateHero() {
-  if (import.meta.server || hasAnimated) return
-
-  const nuxtApp = useNuxtApp()
-  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-  const SplitText = nuxtApp.$SplitText as any
-  
-  if (!gsap) {
-    hasAnimated = true
-    return
-  }
-  
-  nextTick(() => {
+/**
+ * Gets DOM elements from Vue refs
+ */
+function getElements(): HeroElements | null {
     const bentoBox = bentoBoxRef.value?.el || bentoBoxRef.value?.$el || bentoBoxRef.value
     const badge = badgeRef.value
     const titleWrapper = titleWrapperRef.value
     const titleComponent = titleRef.value as any
     const title = titleComponent?.el || titleComponent?.$el || (titleWrapper?.querySelector('h1, h2, h3, h4, h5, h6') as HTMLElement)
-    const paragraphWrapper = paragraphWrapperRef.value
     const paragraph = paragraphRef.value
     const primaryBtn = primaryBtnRef.value
     const secondaryBtn = secondaryBtnRef.value
     const status = statusRef.value
     
     if (!bentoBox || !badge || !title || !paragraph) {
-      setTimeout(() => animateHero(), 50)
-      return
+    return null
+  }
+  
+  return {
+    bentoBox,
+    badge,
+    title,
+    paragraph,
+    primaryBtn,
+    secondaryBtn,
+    status
+  }
     }
     
-    // Split title text with mask (like IntroLoader)
-    let titleSplit: any = null
-    try {
-      if (SplitText) {
-        // Ensure title maintains line-height before splitting
+// ========== ENTER ANIMATION LOGIC ==========
+
+function createTitleSplit(gsap: any, SplitText: any, title: HTMLElement): any {
+  if (!SplitText) return null
+  
+  try {
         gsap.set(title, { lineHeight: '0.9' })
-        
-        titleSplit = new SplitText(title, { 
+    const titleSplit = new SplitText(title, {
           type: 'chars',
           mask: 'chars',
           smartWrap: true,
           charsClass: 'char++',
         })
+    
         if (titleSplit.chars && titleSplit.chars.length > 0) {
-          // For masked chars, use yPercent instead of y
-          // Set line-height on each char to prevent changes
           titleSplit.chars.forEach((char: HTMLElement) => {
             gsap.set(char, {
               opacity: 0,
@@ -175,443 +211,443 @@ function animateHero() {
             })
           })
         }
+    
+    return titleSplit
+  } catch (e) {
+    return null
       }
-    } catch (e) {
-      // SplitText failed, continue without it
     }
     
-    // Split paragraph into lines with mask
-    let paragraphSplit: any = null
+function createParagraphSplit(gsap: any, SplitText: any, paragraph: HTMLElement): any {
+  if (!SplitText || !paragraph) return null
+  
     try {
-      if (SplitText && paragraph) {
-        paragraphSplit = new SplitText(paragraph, { 
+    const paragraphSplit = new SplitText(paragraph, {
           type: 'lines',
           mask: 'lines',
           smartWrap: true,
           linesClass: 'line++',
         })
+    
         if (paragraphSplit.lines && paragraphSplit.lines.length > 0) {
-          // For masked lines, use yPercent
           gsap.set(paragraphSplit.lines, {
             opacity: 0,
             yPercent: 100
           })
         }
-      }
-    } catch (e) {
-      // SplitText failed, continue without it
-    }
     
-    // Collect button boxes for animation
-    const buttonBoxes = [
-      primaryBtn,
-      secondaryBtn
-    ].filter(Boolean) as HTMLElement[]
-    
-    // Create master timeline (matching IntroLoader pattern)
-    const tl = gsap.timeline()
-    
-    // 1. Container bounces in with scale and rotation (like IntroLoader bentos)
-    gsap.set(bentoBox, {
-      opacity: 0,
-      scale: 0.9,
-      rotation: -3
-    })
-    tl.to(bentoBox, {
-        opacity: 1,
-        scale: 1,
-      rotation: 0,
-      duration: 0.7,
-      ease: 'back.out(1.4)'
-    })
-    
-    // 2. Animate badge first (like IntroLoader name box) with bounce
-    tl.fromTo(badge,
-      {
-        opacity: 0,
-        scale: 0.8,
-        y: 30,
-        rotation: -5
-      },
-      {
-        opacity: 1,
-        scale: 1,
-        y: 0,
-        rotation: 0,
-        duration: 0.6,
-        ease: 'back.out(1.4)'
-      }, '-=0.3')
-    
-    // 3. Animate title characters with mask reveal and 3D rotation (like IntroLoader name)
-    if (titleSplit && titleSplit.chars) {
-      // Make sure the parent title element becomes visible too
-      if (title) {
-        tl.to(title, { opacity: 1, duration: 0.001 }, '-=0.3')
-      }
-      tl.to(titleSplit.chars, {
-        opacity: 1,
-        yPercent: 0,
-        rotationX: 0,
-        duration: 0.5,
-        stagger: {
-          amount: 0.4,
-          from: 'start'
-        },
-        ease: 'power3.out'
-      }, '-=0.3')
-    } else {
-      // Fallback if SplitText not available
-      tl.fromTo(title,
-        {
-          opacity: 0,
-          y: 20
-        },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.4,
-          ease: 'power2.out'
-        }, '-=0.2')
-    }
-    
-    // 4. Animate paragraph lines with mask reveal and stagger (like IntroLoader tagline)
-    if (paragraphSplit && paragraphSplit.lines) {
-      // Ensure paragraph parent is visible
-      if (paragraph) {
-        tl.to(paragraph, { opacity: 1, duration: 0.001 }, '-=0.25')
-      }
-      tl.to(paragraphSplit.lines, {
-        opacity: 1,
-        yPercent: 0,
-        duration: 0.5,
-        stagger: {
-          amount: 0.3,
-          from: 'start'
-        },
-        ease: 'power2.out'
-      }, '-=0.3')
-    } else if (paragraph) {
-      // Fallback if SplitText not available
-      tl.fromTo(paragraph,
-        {
-          opacity: 0,
-          y: 10
-        },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.4,
-          ease: 'power2.out'
-        }, '-=0.2')
-    }
-    
-    // 5. Animate button boxes with creative stagger (like IntroLoader other boxes)
-    tl.fromTo(buttonBoxes,
-      {
-        opacity: 0,
-        scale: 0.8,
-        y: 30,
-        rotation: -5
-      },
-      {
-        opacity: 1,
-        scale: 1,
-        y: 0,
-        rotation: 0,
-        duration: 0.5,
-        stagger: {
-          amount: 0.4,
-          from: 'start',
-          ease: 'power2.out'
-        },
-        ease: 'back.out(1.2)'
-      }, '-=0.3')
-    
-    // 6. Animate status with subtle delay
-    if (status) {
-      tl.fromTo(status,
-        {
-          opacity: 0,
-          y: 10
-        },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.4,
-          ease: 'power2.out'
-        }, '-=0.2')
-    }
-    
-    hasAnimated = true
-    
-    // Store split instances for exit animation (don't revert - we need them for exit)
-    storedTitleSplit = titleSplit
-    storedParagraphSplit = paragraphSplit
-    
-    // Store actual DOM elements for exit animation (Vue refs get cleaned up before onLeave)
-    storedElements = {
-      bentoBox,
-      badge,
-      title,
-      paragraph,
-      primaryBtn,
-      secondaryBtn,
-      status
-    }
-    console.log('[Hero] Stored DOM elements for exit')
-  })
+    return paragraphSplit
+  } catch (e) {
+    return null
+  }
 }
 
-// Exit animation - mirrors the enter animation
-function animateExit(): Promise<void> {
-  console.log('[Hero] animateExit called')
+/**
+ * Enter Animation Execution
+ * 
+ * Defines HOW the hero animates in.
+ * This is pure animation logic - no state management.
+ * Can be called multiple times safely.
+ */
+async function performEnterAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  const SplitText = nuxtApp.$SplitText as any
   
-  return new Promise((resolve) => {
-    if (import.meta.server) {
-      console.log('[Hero] SSR guard - resolving immediately')
-      resolve()
-      return
-    }
+  if (!gsap) {
+    console.error('[Hero] GSAP not available')
+    return
+  }
+  
+  // Use stored elements (set by playEnter) or get fresh
+  const elements = storedElements.bentoBox ? storedElements : getElements()
+  if (!elements || !elements.bentoBox) {
+    console.error('[Hero] Elements not ready for enter animation')
+    throw new Error('Elements not ready')
+  }
+  
+  const { bentoBox, badge, title, paragraph, primaryBtn, secondaryBtn, status } = elements
+  
+  // Update stored elements
+  storedElements = elements
+  
+  console.log('[Hero] performEnterAnimation - elements ready:', {
+    bentoBox: !!bentoBox,
+    badge: !!badge,
+    title: !!title,
+    paragraph: !!paragraph
+  })
+  
+  // Cleanup old splits if they exist
+  if (storedSplits) {
+    cleanupSplits(storedSplits.titleSplit, storedSplits.paragraphSplit)
+    storedSplits = null
+  }
+  
+  // Create fresh splits
+  const titleSplit = title ? createTitleSplit(gsap, SplitText, title) : null
+  const paragraphSplit = paragraph ? createParagraphSplit(gsap, SplitText, paragraph) : null
+  
+  // Store for exit
+  if (titleSplit || paragraphSplit) {
+    storedSplits = { titleSplit, paragraphSplit }
+  }
+  
+  // Create master timeline
+  const tl = gsap.timeline()
+  
+  // 1. Container
+  gsap.set(bentoBox, { opacity: 0, scale: 0.9, rotation: -3 })
+  tl.to(bentoBox, {
+    opacity: 1,
+    scale: 1,
+    rotation: 0,
+    duration: 0.7,
+    ease: 'back.out(1.4)'
+  })
+  
+  // 2. Badge
+  tl.fromTo(badge,
+    { opacity: 0, scale: 0.8, y: 30, rotation: -5 },
+    { opacity: 1, scale: 1, y: 0, rotation: 0, duration: 0.6, ease: 'back.out(1.4)' },
+    '-=0.3'
+  )
+  
+  // 3. Title
+  if (titleSplit?.chars) {
+    tl.to(title, { opacity: 1, duration: 0.001 }, '-=0.3')
+    tl.to(titleSplit.chars, {
+      opacity: 1,
+      yPercent: 0,
+      rotationX: 0,
+      duration: 0.5,
+      stagger: { amount: 0.4, from: 'start' },
+      ease: 'power3.out'
+    }, '-=0.3')
+  } else {
+    tl.fromTo(title,
+      { opacity: 0, y: 20 },
+      { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' },
+      '-=0.2'
+    )
+  }
+  
+  // 4. Paragraph
+  if (paragraphSplit?.lines) {
+    tl.to(paragraph, { opacity: 1, duration: 0.001 }, '-=0.25')
+    tl.to(paragraphSplit.lines, {
+      opacity: 1,
+      yPercent: 0,
+      duration: 0.5,
+      stagger: { amount: 0.3, from: 'start' },
+      ease: 'power2.out'
+    }, '-=0.3')
+  } else if (paragraph) {
+    tl.fromTo(paragraph,
+      { opacity: 0, y: 10 },
+      { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' },
+      '-=0.2'
+    )
+  }
+  
+  // 5. Buttons
+  const buttonBoxes = [primaryBtn, secondaryBtn].filter(Boolean) as HTMLElement[]
+  if (buttonBoxes.length > 0) {
+    tl.fromTo(buttonBoxes,
+      { opacity: 0, scale: 0.8, y: 30, rotation: -5 },
+      {
+        opacity: 1,
+        scale: 1,
+        y: 0,
+        rotation: 0,
+        duration: 0.5,
+        stagger: { amount: 0.4, from: 'start', ease: 'power2.out' },
+        ease: 'back.out(1.2)'
+      },
+      '-=0.3'
+    )
+  }
+  
+  // 6. Status
+  if (status) {
+    tl.fromTo(status,
+      { opacity: 0, y: 10 },
+      { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' },
+      '-=0.2'
+    )
+  }
+  
+  // Wait for animation to complete
+  await tl.then()
+}
 
-    const nuxtApp = useNuxtApp()
-    const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-    const SplitText = nuxtApp.$SplitText as any
+// ========== EXIT ANIMATION LOGIC ==========
 
-    if (!gsap) {
-      console.log('[Hero] No GSAP - resolving immediately')
-      resolve()
-      return
-    }
-
-    // Use stored DOM elements (Vue refs are already cleaned up by this point)
-    const bentoBox = storedElements.bentoBox
-    const badge = storedElements.badge
-    const title = storedElements.title
-    const paragraph = storedElements.paragraph
-    const primaryBtn = storedElements.primaryBtn
-    const secondaryBtn = storedElements.secondaryBtn
-    const status = storedElements.status
-
-    console.log('[Hero] Using stored elements:', { 
-      bentoBox: !!bentoBox, 
-      badge: !!badge, 
-      title: !!title, 
-      paragraph: !!paragraph,
-      primaryBtn: !!primaryBtn,
-      secondaryBtn: !!secondaryBtn,
-      storedTitleSplit: !!storedTitleSplit,
-      storedParagraphSplit: !!storedParagraphSplit
-    })
-
-    if (!bentoBox) {
-      console.log('[Hero] No stored bentoBox - resolving immediately')
-      resolve()
-      return
-    }
-
-    const tl = gsap.timeline({ 
-      onComplete: () => {
-        console.log('[Hero] Exit animation timeline complete')
-        resolve()
-      }
-    })
-
-    // Collect buttons and icons
-    const buttonBoxes = [primaryBtn, secondaryBtn].filter(Boolean) as HTMLElement[]
-
-    // 1. Exit text first - mask away (text goes up through mask)
-    // If we have stored splits, use them; otherwise create new ones
-    let titleSplit = storedTitleSplit
-    let paragraphSplit = storedParagraphSplit
-
-    // Try to create splits if not stored
-    if (!titleSplit && SplitText && title) {
-      try {
-        titleSplit = new SplitText(title, { 
+function createTitleSplitForExit(gsap: any, SplitText: any, title: HTMLElement | null): any {
+  if (!SplitText || !title) return null
+  try {
+    return new SplitText(title, {
           type: 'chars',
           mask: 'chars',
           smartWrap: true,
           charsClass: 'char++',
         })
       } catch (e) {
-        titleSplit = null
+    return null
       }
     }
 
-    if (!paragraphSplit && SplitText && paragraph) {
+function createParagraphSplitForExit(gsap: any, SplitText: any, paragraph: HTMLElement | null): any {
+  if (!SplitText || !paragraph) return null
       try {
-        paragraphSplit = new SplitText(paragraph, { 
+    return new SplitText(paragraph, {
           type: 'lines',
           mask: 'lines',
           smartWrap: true,
           linesClass: 'line++',
         })
       } catch (e) {
-        paragraphSplit = null
-      }
-    }
-
-    const contentDuration = 0.5
-    const contentStagger = 0.3
-    
-    // Animate title chars out (mask away - goes up through mask)
-    if (titleSplit && titleSplit.chars && titleSplit.chars.length > 0) {
-      console.log('[Hero] Animating title with SplitText:', titleSplit.chars.length, 'chars')
-      tl.to(titleSplit.chars, {
-        yPercent: -120,
-        rotationX: 90,
-        autoAlpha: 0,
-        duration: contentDuration,
-        stagger: {
-          amount: contentStagger,
-          from: 'end'
-        },
-        ease: 'power2.in'
-      }, 0)
-    }
-    // Always fade the title element too
-    if (title) {
-      tl.to(title, {
-        autoAlpha: 0,
-        duration: contentDuration,
-        ease: 'power2.in'
-      }, 0)
-    }
-
-    // Animate paragraph lines out (mask away)
-    if (paragraphSplit && paragraphSplit.lines && paragraphSplit.lines.length > 0) {
-      console.log('[Hero] Animating paragraph with SplitText:', paragraphSplit.lines.length, 'lines')
-      tl.to(paragraphSplit.lines, {
-        yPercent: -100,
-        autoAlpha: 0,
-        duration: contentDuration,
-        stagger: {
-          amount: 0.2,
-          from: 'end'
-        },
-        ease: 'power2.in'
-      }, 0)
-    }
-    // Always fade the paragraph element too
-    if (paragraph) {
-      tl.to(paragraph, {
-        autoAlpha: 0,
-        duration: contentDuration,
-        ease: 'power2.in'
-      }, 0)
-    }
-
-    // 2. Buttons and badge scale to 0 (simultaneously with text)
-    if (buttonBoxes.length > 0) {
-      console.log('[Hero] Animating buttons:', buttonBoxes.length)
-      tl.to(buttonBoxes, {
-        scale: 0,
-        autoAlpha: 0,
-        duration: contentDuration,
-        stagger: 0.08,
-        ease: 'back.in(1.7)'
-      }, 0)
-    }
-
-    if (badge) {
-      console.log('[Hero] Animating badge')
-      tl.to(badge, {
-        scale: 0,
-        autoAlpha: 0,
-        duration: contentDuration - 0.1,
-        ease: 'back.in(1.7)'
-      }, 0)
-    }
-
-    if (status) {
-      console.log('[Hero] Animating status')
-      tl.to(status, {
-        y: -15,
-        autoAlpha: 0,
-        duration: contentDuration - 0.15,
-        ease: 'power2.in'
-      }, 0)
-    }
-
-    // 3. Container fades and scales - starts after content is mostly done
-    const containerDelay = contentDuration * 0.85
-    console.log('[Hero] Container will animate at:', containerDelay)
-    
-    tl.to(bentoBox, {
-      autoAlpha: 0,
-      scale: 0.85,
-      y: -40,
-      rotation: 5,
-      duration: 0.5,
-      ease: 'power2.in'
-    }, containerDelay)
-
-    // Cleanup splits after exit
-    tl.call(() => {
-      if (titleSplit && titleSplit.revert) {
-        try { titleSplit.revert() } catch (e) {}
-      }
-      if (paragraphSplit && paragraphSplit.revert) {
-        try { paragraphSplit.revert() } catch (e) {}
-      }
-      storedTitleSplit = null
-      storedParagraphSplit = null
-    })
-  })
+    return null
+  }
 }
 
-// Expose the exit animation method for page transitions
-defineExpose({ animateExit })
-
-// Watch for intro loader completion
-watch(isIntroLoaderComplete, (complete) => {
-  if (complete && !hasAnimated) {
-    // Small delay after loader completes for smooth transition
-    setTimeout(() => {
-      animateHero()
-    }, 150)
+function cleanupSplits(titleSplit: any, paragraphSplit: any) {
+  if (titleSplit?.revert) {
+    try { titleSplit.revert() } catch (e) {}
   }
-})
+  if (paragraphSplit?.revert) {
+    try { paragraphSplit.revert() } catch (e) {}
+  }
+}
+
+/**
+ * Exit Animation Execution
+ * 
+ * Defines HOW the hero animates out.
+ * Resets all elements to initial enter state after completion.
+ * This ensures enter can always run immediately after exit.
+ */
+async function performExitAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  const SplitText = nuxtApp.$SplitText as any
+  
+  if (!gsap || !storedElements.bentoBox) return
+  
+  const { bentoBox, badge, title, paragraph, primaryBtn, secondaryBtn, status } = storedElements
+  
+  // Use stored splits or create new ones
+  let titleSplit = storedSplits?.titleSplit
+  let paragraphSplit = storedSplits?.paragraphSplit
+  
+  if (!titleSplit && title) {
+    titleSplit = createTitleSplitForExit(gsap, SplitText, title)
+  }
+  
+  if (!paragraphSplit && paragraph) {
+    paragraphSplit = createParagraphSplitForExit(gsap, SplitText, paragraph)
+  }
+  
+  const tl = gsap.timeline({
+    onComplete: () => {
+      // Cleanup splits
+      cleanupSplits(titleSplit, paragraphSplit)
+      
+      // Reset all elements to initial enter state
+      // CRITICAL: Must reset visibility since exit uses autoAlpha (which sets visibility: hidden)
+      // Using visibility: 'inherit' restores visibility so enter animation can show elements
+      gsap.set(bentoBox, { opacity: 0, scale: 0.9, rotation: -3, y: 0, visibility: 'inherit' })
+      if (badge) gsap.set(badge, { opacity: 0, scale: 0.8, y: 30, rotation: -5, visibility: 'inherit' })
+      if (title) gsap.set(title, { opacity: 0, y: 20, visibility: 'inherit' })
+      if (paragraph) gsap.set(paragraph, { opacity: 0, y: 10, visibility: 'inherit' })
+      const buttonBoxes = [primaryBtn, secondaryBtn].filter(Boolean) as HTMLElement[]
+      if (buttonBoxes.length > 0) gsap.set(buttonBoxes, { opacity: 0, scale: 0.8, y: 30, rotation: -5, visibility: 'inherit' })
+      if (status) gsap.set(status, { opacity: 0, y: 10, visibility: 'inherit' })
+      
+      console.log('[Hero] Elements reset to initial enter state')
+    }
+  })
+
+  const contentDuration = 0.5
+  const containerDelay = contentDuration * 0.85
+  
+  // Animate text out
+  if (titleSplit?.chars?.length > 0) {
+    tl.to(titleSplit.chars, {
+      yPercent: -120,
+      rotationX: 90,
+      autoAlpha: 0,
+      duration: contentDuration,
+      stagger: { amount: 0.3, from: 'end' },
+      ease: 'power2.in'
+    }, 0)
+  }
+  if (title) {
+    tl.to(title, { autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
+  }
+
+  if (paragraphSplit?.lines?.length > 0) {
+    tl.to(paragraphSplit.lines, {
+      yPercent: -100,
+      autoAlpha: 0,
+      duration: contentDuration,
+      stagger: { amount: 0.2, from: 'end' },
+      ease: 'power2.in'
+    }, 0)
+  }
+  if (paragraph) {
+    tl.to(paragraph, { autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
+  }
+
+  // Animate buttons and badge
+  const buttonBoxes = [primaryBtn, secondaryBtn].filter(Boolean) as HTMLElement[]
+  if (buttonBoxes.length > 0) {
+    tl.to(buttonBoxes, {
+      scale: 0,
+      autoAlpha: 0,
+      duration: contentDuration,
+      stagger: 0.08,
+      ease: 'back.in(1.7)'
+    }, 0)
+  }
+
+  if (badge) {
+    tl.to(badge, {
+      scale: 0,
+      autoAlpha: 0,
+      duration: contentDuration - 0.1,
+      ease: 'back.in(1.7)'
+    }, 0)
+  }
+
+  if (status) {
+    tl.to(status, {
+      y: -15,
+      autoAlpha: 0,
+      duration: contentDuration - 0.15,
+      ease: 'power2.in'
+    }, 0)
+  }
+
+  // Container exits last
+  tl.to(bentoBox, {
+    autoAlpha: 0,
+    scale: 0.85,
+    y: -40,
+    rotation: 5,
+    duration: 0.5,
+    ease: 'power2.in'
+  }, containerDelay)
+  
+  // Wait for animation to complete
+  await tl.then()
+}
+
+// ========== PUBLIC ANIMATION INTERFACE ==========
+
+/**
+ * playEnter - Public method to trigger enter animation
+ * 
+ * Idempotent: Can be called multiple times safely
+ * Replayable: Works even after exit has been called
+ * Multi-source: Works from menu, page transition, or manual trigger
+ */
+async function playEnter(): Promise<void> {
+  console.log('[Hero] playEnter called')
+  
+  // Try stored elements first, then get fresh ones
+  let elements = storedElements.bentoBox ? storedElements : getElements()
+  
+  // Wait for elements if not ready
+  let retries = 0
+  while (!elements && retries < 10) {
+    await new Promise(resolve => setTimeout(resolve, 50))
+    elements = getElements()
+    retries++
+  }
+  
+  if (!elements) {
+    console.error('[Hero] playEnter failed - elements not found after retries')
+    return
+  }
+  
+  // Update stored elements
+  storedElements = elements
+  
+  console.log('[Hero] Starting enter animation...')
+  await performEnterAnimation()
+  console.log('[Hero] Enter animation complete')
+}
+
+/**
+ * playExit - Public method to trigger exit animation
+ * 
+ * Idempotent: Can be called multiple times safely
+ * Reversible: Always resets to initial state for re-entry
+ * Multi-source: Works from menu, page transition, or manual trigger
+ */
+async function playExit(): Promise<void> {
+  console.log('[Hero] playExit called')
+  
+  if (!storedElements.bentoBox) {
+    console.warn('[Hero] playExit called but no elements stored')
+    return
+  }
+  
+  await performExitAnimation()
+}
+
+// ========== LIFECYCLE ==========
+
+// Global flag to track if intro animation has ever run
+// This persists across component mounts/unmounts
+let hasRunInitialAnimation = false
 
 onMounted(() => {
-  // Register exit animation
-  registerExitAnimation('hero', animateExit)
+  console.log('[Hero] Component mounted, registering motion controller')
   
-  // Store elements immediately as fallback
+  // Register animation definitions with motion controller
+  // This allows the controller to trigger our animations from any source
+  motionController.register({
+    enter: playEnter,
+    exit: playExit
+  })
+  
+  // Store elements once DOM is ready
   nextTick(() => {
-    if (!storedElements.bentoBox) {
-      const bentoBox = bentoBoxRef.value?.el || bentoBoxRef.value?.$el || bentoBoxRef.value
-      const badge = badgeRef.value
-      const titleWrapper = titleWrapperRef.value
-      const titleComponent = titleRef.value as any
-      const title = titleComponent?.el || titleComponent?.$el || (titleWrapper?.querySelector('h1, h2, h3, h4, h5, h6') as HTMLElement)
-      const paragraph = paragraphRef.value
-      const primaryBtn = primaryBtnRef.value
-      const secondaryBtn = secondaryBtnRef.value
-      const status = statusRef.value
-      
-      if (bentoBox) {
-        storedElements = { bentoBox, badge, title, paragraph, primaryBtn, secondaryBtn, status }
-        console.log('[Hero] Stored elements on mount (fallback)')
-      }
+    const elements = getElements()
+    if (elements) {
+      storedElements = elements
     }
   })
   
-  // If loader is already complete, animate immediately
-  if (isIntroLoaderComplete.value && !hasAnimated) {
-    setTimeout(() => {
-      animateHero()
-    }, 150)
+  // Initial enter animation after intro loader
+  // Only runs ONCE on first page load, not on navigation
+  // The pageTransitions plugin handles navigation animations
+  if (!hasRunInitialAnimation) {
+    watch(isIntroLoaderComplete, (complete) => {
+      if (complete && !hasRunInitialAnimation) {
+        console.log('[Hero] Initial page load - triggering intro animation')
+        hasRunInitialAnimation = true
+        setTimeout(() => {
+          motionController.playEnter('initial')
+        }, 150)
+      }
+    }, { immediate: true })
   }
 })
 
 onUnmounted(() => {
-  unregisterExitAnimation('hero')
+  console.log('[Hero] Component unmounting, unregistering motion controller')
   
-  // Reset state for clean re-mount
-  hasAnimated = false
-  storedTitleSplit = null
-  storedParagraphSplit = null
+  // Unregister from motion controller
+  motionController.unregister()
+  
+  // Cleanup splits
+  if (storedSplits) {
+    cleanupSplits(storedSplits.titleSplit, storedSplits.paragraphSplit)
+  }
+  
+  // Reset stored state
+  storedSplits = null
   storedElements = {
     bentoBox: null,
     badge: null,

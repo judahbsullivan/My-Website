@@ -5,10 +5,10 @@
 </template>
 
 <style>
-/* Disable global page fade/blur transitions to avoid flicker */
+/* Disable default CSS transitions - we handle animations with GSAP */
 .page-enter-active,
 .page-leave-active {
-  transition: none;
+  transition: none !important;
 }
 
 .page-enter-from,

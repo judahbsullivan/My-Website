@@ -16,32 +16,19 @@
 </template>
 
 <script setup lang="ts">
-import { runAllExitAnimations } from '../composables/usePageExitAnimations'
+/**
+ * Home Page
+ * 
+ * Page transitions are handled globally by the pageTransitions.client.ts plugin.
+ * This integrates with the motion controller to:
+ * 
+ * 1. Play exit animations before leaving
+ * 2. Play enter animations after arriving
+ * 3. Work with both menu toggle and page navigation
+ * 4. No duplicate animation logic needed
+ */
 
 useHead({
   title: 'Home | Judah Sullivan',
-})
-
-// Page transition with component-level exit animations
-definePageMeta({
-  pageTransition: {
-    name: 'home-page',
-    mode: 'out-in',
-    onLeave: async (_el: Element, done: () => void) => {
-      // Client-only guard
-      if (import.meta.server) return done()
-
-      console.log('[PageTransition] onLeave triggered')
-      
-      try {
-        await runAllExitAnimations()
-        console.log('[PageTransition] Exit animations done, calling done()')
-      } catch (e) {
-        console.warn('[PageTransition] Exit animation error:', e)
-      }
-      
-      done()
-    }
-  }
 })
 </script>
