@@ -39,27 +39,17 @@
 
 <script setup lang="ts">
 import aboutData from '../data/about.json'
-import { runAllExitAnimations } from '../composables/usePageExitAnimations'
 
 useHead({
   title: 'About | Judah Sullivan',
 })
 
-definePageMeta({
-  pageTransition: {
-    name: 'about-page',
-    mode: 'out-in',
-    onLeave: async (_el: Element, done: () => void) => {
-      if (import.meta.server) return done()
-      try {
-        await runAllExitAnimations()
-      } catch (e) {
-        console.warn('[About] Exit animation error:', e)
-      }
-      done()
-    }
-  }
-})
+// Page transitions are handled globally by the transitions.client.ts plugin.
+// This integrates with the motion controller to:
+// 1. Play exit animations before leaving
+// 2. Play enter animations after arriving
+// 3. Work with both menu toggle and page navigation
+// 4. No duplicate animation logic needed
 
 // Fetch GitHub stats dynamically
 const { data: githubStats } = await useFetch('https://api.github.com/users/judahbsullivan', {

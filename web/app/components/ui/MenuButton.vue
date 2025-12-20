@@ -1,86 +1,77 @@
 <template>
-  <button
+  <Teleport to="body">
+    
+  <UiBentoBox
     ref="buttonRef"
+      :class="[
+        'menu-button',
+        'fixed top-2 right-4 md:right-6 z-100 cursor-pointer',
+        'flex flex-col items-center justify-center gap-1.5',
+        'w-12 h-12 p-2',
+        'transition-colors rounded-full',
+        'aspect-square',
+        'bg-white/90 dark:bg-gray-800/90',
+        'backdrop-blur-sm',
+        'border border-border/50'
+      ]"
+    :rounded="'2xl'"
+    :padding="'none'"
+    :hover="false"
+    :border="false"
+    :gradient="false"
     @click="handleClick"
-    :disabled="isAnimating"
-    class="relative flex items-center justify-center w-10 h-10 rounded-lg bg-muted hover:bg-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-    type="button"
-    :aria-label="isAnimating ? 'Animation in progress' : (isMenuOpen ? 'Close menu' : 'Open menu')"
+    :aria-label="isMenuOpen ? 'Close menu' : 'Open menu'"
+    :aria-expanded="isMenuOpen"
   >
-    <!-- Menu Icon (3 lines) -->
-    <svg 
-      v-if="!isAnimating && !isMenuOpen" 
-      class="w-5 h-5" 
-      fill="none" 
-      stroke="currentColor" 
-      viewBox="0 0 24 24"
-    >
-      <path 
-        stroke-linecap="round" 
-        stroke-linejoin="round" 
-        stroke-width="2" 
-        d="M4 6h16M4 12h16M4 18h16" 
-      />
-    </svg>
-    
-    <!-- Close Icon (X) -->
-    <svg 
-      v-if="!isAnimating && isMenuOpen" 
-      class="w-5 h-5" 
-      fill="none" 
-      stroke="currentColor" 
-      viewBox="0 0 24 24"
-    >
-      <path 
-        stroke-linecap="round" 
-        stroke-linejoin="round" 
-        stroke-width="2" 
-        d="M6 18L18 6M6 6l12 12" 
-      />
-    </svg>
-    
-    <!-- Loading Spinner -->
-    <svg 
-      v-if="isAnimating" 
-      class="w-5 h-5 animate-spin" 
-      fill="none" 
-      stroke="currentColor" 
-      viewBox="0 0 24 24"
-    >
-      <path 
-        stroke-linecap="round" 
-        stroke-linejoin="round" 
-        stroke-width="2" 
-        d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" 
-      />
-    </svg>
-  </button>
+    <!-- Hamburger Lines -->
+    <span 
+      ref="topLineRef" 
+      :class="[
+        'block w-full h-0.5 transition-all',
+        'bg-black dark:bg-white'
+      ]"
+    ></span>
+    <span 
+      ref="middleLineRef" 
+      :class="[
+        'block w-full h-0.5 transition-all',
+        'bg-black dark:bg-white'
+      ]"
+    ></span>
+    <span 
+      ref="bottomLineRef" 
+      :class="[
+        'block w-full h-0.5 transition-all',
+        'bg-black dark:bg-white'
+      ]"
+    ></span>
+  </UiBentoBox>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
 /**
  * MenuButton Component
  * 
- * Demonstrates the new animation architecture in action:
- * - Toggles menu open/close state
- * - Triggers exit → enter animation cycle
- * - Uses motion controller to orchestrate animations
- * - Works independently of page navigation
- * 
- * Flow:
- * 1. User clicks button
- * 2. Toggle menu state
- * 3. If opening: Play exit → wait → play enter
- * 4. If closing: Play enter (to restore)
- * 5. Update global animation state
+ * Features:
+ * - Scale in/out animations
+ * - ScrollTrigger animation (desktop only) - shows/hides based on scroll
+ * - Hamburger lines animate to X when menu opens
+ * - Bento box shape (rounded-full)
+ * - Keeps existing state management with useAnimationState
  */
 
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useNuxtApp } from '#app'
 import { useAnimationState } from '../../composables/useAnimationState'
 import { playAllExit, playAllEnter, useMotionController } from '../../composables/useMotionController'
 
-const buttonRef = ref<HTMLElement | null>(null)
+const buttonRef = ref<any>(null)
+const topLineRef = ref<HTMLElement | null>(null)
+const middleLineRef = ref<HTMLElement | null>(null)
+const bottomLineRef = ref<HTMLElement | null>(null)
+const headerRef = ref<HTMLElement | null>(null)
+
 const animationState = useAnimationState()
 const nuxtApp = useNuxtApp()
 const motionController = useMotionController('menuButton')
@@ -89,33 +80,214 @@ const motionController = useMotionController('menuButton')
 const isAnimating = animationState.isAnimating
 const isMenuOpen = animationState.isMenuOpen
 
-// Enter animation for button
-async function performEnterAnimation(): Promise<void> {
-  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-  if (!gsap || !buttonRef.value) return
-  
-  const button = buttonRef.value
-  gsap.fromTo(button, 
-    { opacity: 0, scale: 0.8, rotation: -90 },
-    { opacity: 1, scale: 1, rotation: 0, duration: 0.4, ease: 'back.out(1.4)' }
-  )
+let scrollTriggerInstance: any = null
+let scrollTriggerInitialized = false
+
+/**
+ * Get the header element for ScrollTrigger
+ */
+function getHeaderElement(): HTMLElement | null {
+  if (import.meta.server) return null
+  // Try to find the header element
+  const header = document.querySelector('header')
+  return header || null
 }
 
-// Exit animation for button
+/**
+ * Setup ScrollTrigger animation (desktop only)
+ * Shows button when scrolling past header, hides when back at top
+ */
+function setupScrollAnimation() {
+  if (import.meta.server) return
+  if (scrollTriggerInitialized) return
+
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  const ScrollTrigger = (nuxtApp as any).$ScrollTrigger || (gsap as any)?.ScrollTrigger
+
+  if (!gsap || !ScrollTrigger) {
+    console.warn('[MenuButton] GSAP or ScrollTrigger not available')
+    return
+  }
+
+  // Register ScrollTrigger if needed
+  if (gsap.registerPlugin && ScrollTrigger) {
+    gsap.registerPlugin(ScrollTrigger)
+  }
+
+  nextTick(() => {
+    const button = buttonRef.value?.el || buttonRef.value
+    const header = getHeaderElement()
+
+    if (!button || !header) {
+      // Retry after a delay
+      setTimeout(() => setupScrollAnimation(), 100)
+      return
+    }
+
+    scrollTriggerInitialized = true
+
+    // Check if desktop
+    const isDesktop = window.innerWidth >= 768
+    if (!isDesktop) {
+      // On mobile, ensure button is visible (CSS already handles this)
+      return
+    }
+
+    // Ensure initial state matches CSS (hidden on desktop)
+    gsap.set(button, { scale: 0, opacity: 0, pointerEvents: 'none' })
+
+    // Check initial scroll position
+    const checkInitialScroll = () => {
+      const headerBottom = header.getBoundingClientRect().bottom
+      const isPastHeader = headerBottom <= 0
+      
+      if (isPastHeader) {
+        // Already scrolled past header, show button
+        gsap.to(button, {
+          scale: 1,
+          opacity: 1,
+          pointerEvents: 'auto',
+          duration: 0.25,
+          ease: 'power2.out'
+        })
+      }
+    }
+    
+    // Check immediately
+    checkInitialScroll()
+
+    // Create ScrollTrigger - show when scrolling away from header
+    scrollTriggerInstance = ScrollTrigger.create({
+      trigger: header,
+      start: 'bottom top',
+      onEnter: () => {
+        // Scrolled past header - show button
+        gsap.to(button, {
+          scale: 1,
+          opacity: 1,
+          pointerEvents: 'auto',
+          duration: 0.25,
+          ease: 'power2.out'
+        })
+      },
+      onLeaveBack: () => {
+        // Scrolled back to header - hide button
+        gsap.to(button, {
+          scale: 0,
+          opacity: 0,
+          pointerEvents: 'none',
+          duration: 0.25,
+          ease: 'power2.in'
+        })
+        // Close menu if open
+        if (isMenuOpen.value) {
+          animationState.setMenuOpen(false)
+        }
+      },
+    })
+  })
+}
+
+/**
+ * Animate hamburger lines when menu opens/closes
+ */
+function animateLines() {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  if (!gsap) return
+
+  const topLine = topLineRef.value
+  const middleLine = middleLineRef.value
+  const bottomLine = bottomLineRef.value
+  const button = buttonRef.value?.el || buttonRef.value
+
+  if (!topLine || !middleLine || !bottomLine || !button) return
+
+  if (isMenuOpen.value) {
+    // Transform to X
+    gsap.to(topLine, {
+      y: 7,
+      rotate: 45,
+      transformOrigin: 'center',
+      duration: 0.3,
+      ease: 'power2.out'
+    })
+    gsap.to(middleLine, {
+      opacity: 0,
+      duration: 0.2,
+      ease: 'power2.out'
+    })
+    gsap.to(bottomLine, {
+      y: -7,
+      rotate: -45,
+      transformOrigin: 'center',
+      duration: 0.3,
+      ease: 'power2.out'
+    })
+  } else {
+    // Transform back to hamburger
+    gsap.to(topLine, {
+      y: 0,
+      rotate: 0,
+      transformOrigin: 'center',
+      duration: 0.3,
+      ease: 'power2.out'
+    })
+    gsap.to(middleLine, {
+      opacity: 1,
+      duration: 0.2,
+      ease: 'power2.out'
+    })
+    gsap.to(bottomLine, {
+      y: 0,
+      rotate: 0,
+      transformOrigin: 'center',
+      duration: 0.3,
+      ease: 'power2.out'
+    })
+  }
+}
+
+// Watch menu state to animate lines
+watch(isMenuOpen, () => {
+  nextTick(() => {
+    animateLines()
+  })
+})
+
+/**
+ * Enter Animation Execution - Simplified
+ */
+async function performEnterAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  if (!gsap) return
+
+  const button = buttonRef.value?.el || buttonRef.value
+  if (!button) return
+
+  gsap.to(button, {
+    opacity: 1,
+    scale: 1,
+    duration: 0.25,
+    ease: 'power2.out'
+  })
+}
+
+/**
+ * Exit Animation Execution - Simplified
+ */
 async function performExitAnimation(): Promise<void> {
   const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-  if (!gsap || !buttonRef.value) return
-  
-  const button = buttonRef.value
+  if (!gsap) return
+
+  const button = buttonRef.value?.el || buttonRef.value
+  if (!button) return
+
   await gsap.to(button, {
-    opacity: 0.5,
-    scale: 0.9,
+    opacity: 0,
+    scale: 0,
     duration: 0.2,
     ease: 'power2.in'
   }).then()
-  
-  // Reset for next enter
-  gsap.set(button, { opacity: 1, scale: 1, rotation: 0, visibility: 'inherit' })
 }
 
 async function playEnter(): Promise<void> {
@@ -128,81 +300,81 @@ async function playExit(): Promise<void> {
 
 async function handleClick() {
   if (isAnimating.value) {
-    console.log('[MenuButton] Animation already in progress, ignoring click')
     return
   }
 
   const willOpen = !isMenuOpen.value
-  console.log('[MenuButton]', willOpen ? 'Opening menu' : 'Closing menu')
 
   try {
     if (willOpen) {
-      // Opening menu: Exit button, then exit all components
-      console.log('[MenuButton] Triggering exit animations...')
-      
-      // Exit button first
-      await motionController.playExit('menu')
-      
-      // Then exit all page components
+      // Opening menu: Exit all components
       await playAllExit('menu')
-      
       // Update menu state
       animationState.setMenuOpen(true)
-      
-      // Wait a bit before allowing re-entry
-      await new Promise(resolve => setTimeout(resolve, 300))
-      
-      console.log('[MenuButton] Exit complete, menu is now open')
     } else {
-      // Closing menu: Re-enter all components, then button
-      console.log('[MenuButton] Closing menu, will trigger enter animations...')
-      
-      // Update menu state first
+      // Closing menu: Update state first
       animationState.setMenuOpen(false)
-      
-      // Wait for menu exit animation to complete (menu slides out ~600ms)
-      // Reduced delay since motion controller now handles timing better
+      // Wait for menu exit animation
       await new Promise(resolve => setTimeout(resolve, 650))
-      
-      // Wait for DOM updates
       await nextTick()
-      
-      console.log('[MenuButton] Menu closed, triggering enter animations...')
-      
-      // Enter all page components first (they handle their own timing)
+      // Enter all page components
       await playAllEnter('menu')
-      
-      // Small delay before button enters
-      await new Promise(resolve => setTimeout(resolve, 100))
-      
-      // Then enter button
-      await motionController.playEnter('menu')
-      
-      console.log('[MenuButton] Enter complete, menu is now closed')
     }
   } catch (error) {
     console.error('[MenuButton] Animation error:', error)
-    // Reset state on error
     animationState.setMenuOpen(false)
   }
 }
 
 onMounted(() => {
-  // Register button animations with motion controller
-  motionController.register({
-    enter: playEnter,
-    exit: playExit
-  })
-  
-  // Initial enter animation
-  nextTick(() => {
-    if (buttonRef.value) {
-      performEnterAnimation()
-    }
-  })
+  // Setup ScrollTrigger animation (handles visibility)
+  setupScrollAnimation()
 })
 
 onUnmounted(() => {
-  motionController.unregister()
+  // Cleanup ScrollTrigger
+  if (scrollTriggerInstance?.kill) {
+    scrollTriggerInstance.kill()
+    scrollTriggerInstance = null
+  }
+  scrollTriggerInitialized = false
 })
 </script>
+
+<style scoped>
+/* Initial state - hidden on desktop, visible on mobile */
+.menu-button {
+  /* Mobile: visible by default */
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+}
+
+/* Desktop: hidden initially, ScrollTrigger will show it */
+@media (min-width: 768px) {
+  .menu-button {
+    opacity: 0;
+    transform: scale(0);
+    pointer-events: none;
+  }
+}
+
+/* Ensure button is square */
+.menu-button {
+  width: 3rem;
+  height: 3rem;
+  min-width: 3rem;
+  min-height: 3rem;
+  max-width: 3rem;
+  max-height: 3rem;
+  flex-shrink: 0;
+}
+
+/* Hamburger lines styling */
+span {
+  display: block;
+  width: 100%;
+  height: 2px;
+  flex-shrink: 0;
+}
+</style>

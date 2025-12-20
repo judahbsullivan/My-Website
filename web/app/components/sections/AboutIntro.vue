@@ -107,10 +107,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { useNuxtApp } from '#app'
-import { useIntroLoader } from '../../composables/useIntroLoader'
-import { registerExitAnimation, unregisterExitAnimation } from '../../composables/usePageExitAnimations'
+import { useMotionController } from '../../composables/useMotionController'
 
 interface Props {
   introData: {
@@ -131,104 +130,30 @@ interface Props {
   } | null
 }
 
-function animateExit(): Promise<void> {
-  return new Promise((resolve) => {
-    if (import.meta.server) return resolve()
-    const nuxtApp = useNuxtApp()
-    const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-    if (!gsap) return resolve()
-    
-    const bentoBox = storedElements.bentoBox || bentoBoxRef.value?.el || bentoBoxRef.value?.$el || bentoBoxRef.value
-    const avatar = storedElements.avatar || avatarRef.value
-    const name = storedElements.name || nameRef.value
-    const title = storedElements.title || titleRef.value
-    const description = storedElements.description || descriptionRef.value
-    const meta = storedElements.meta || metaRef.value
-    const status = storedElements.status || statusRef.value
-    const links = storedElements.links || linksRef.value
-    
-    const nameSplit = storedNameSplit
-    const titleSplit = storedTitleSplit
-    const descriptionSplit = storedDescriptionSplit
-    
-    if (!bentoBox) return resolve()
-    
-    const tl = gsap.timeline({
-      onComplete: () => {
-        // Clean up SplitText
-        try { nameSplit?.revert?.() } catch (e) {}
-        try { titleSplit?.revert?.() } catch (e) {}
-        try { descriptionSplit?.revert?.() } catch (e) {}
-        resolve()
-      }
-    })
-    
-    const contentDuration = 0.5
-    
-    // Name chars out
-    if (nameSplit && nameSplit.chars && nameSplit.chars.length > 0) {
-      tl.to(nameSplit.chars, {
-        yPercent: -120,
-        rotationX: 90,
-        autoAlpha: 0,
-        duration: contentDuration,
-        stagger: { amount: 0.25, from: 'end' },
-        ease: 'power2.in'
-      }, 0)
-    }
-    if (name) { tl.to(name, { autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0) }
-    
-    // Title lines out
-    if (titleSplit && titleSplit.lines && titleSplit.lines.length > 0) {
-      tl.to(titleSplit.lines, {
-        yPercent: -100,
-        autoAlpha: 0,
-        duration: contentDuration,
-        stagger: { amount: 0.2, from: 'end' },
-        ease: 'power2.in'
-      }, 0)
-    }
-    if (title) { tl.to(title, { autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0) }
-    
-    // Description lines out
-    if (descriptionSplit && descriptionSplit.lines && descriptionSplit.lines.length > 0) {
-      tl.to(descriptionSplit.lines, {
-        yPercent: -100,
-        autoAlpha: 0,
-        duration: contentDuration,
-        stagger: { amount: 0.25, from: 'end' },
-        ease: 'power2.in'
-      }, 0)
-    }
-    if (description) { tl.to(description, { autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0) }
-    
-    // Meta & links fade/slide
-    const textElements = [meta, links].filter(Boolean) as HTMLElement[]
-    if (textElements.length > 0) {
-      tl.to(textElements, { y: -10, autoAlpha: 0, duration: contentDuration - 0.1, stagger: 0.06, ease: 'power2.in' }, 0)
-    }
-    
-    // Avatar & status scale out
-    const boxElements = [avatar, status].filter(Boolean) as HTMLElement[]
-    if (boxElements.length > 0) {
-      tl.to(boxElements, { scale: 0, autoAlpha: 0, duration: contentDuration, stagger: 0.08, ease: 'back.in(1.7)' }, 0)
-    }
-    
-    // Container out slightly after content
-    const containerDelay = contentDuration * 0.85
-    tl.to(bentoBox, {
-      autoAlpha: 0,
-      scale: 0.85,
-      y: -30,
-      rotation: 4,
-      duration: 0.5,
-      ease: 'power2.in'
-    }, containerDelay)
-  })
+/**
+ * Get DOM elements from Vue refs
+ */
+function getElements() {
+  const bentoBox = bentoBoxRef.value?.el || bentoBoxRef.value?.$el || bentoBoxRef.value
+  const avatar = avatarRef.value
+  const name = nameRef.value
+  const title = titleRef.value
+  const description = descriptionRef.value
+  const meta = metaRef.value
+  const status = statusRef.value
+  const links = linksRef.value
+  
+  if (!bentoBox || !name || !title || !description) {
+    return null
+  }
+  
+  return { bentoBox, avatar, name, title, description, meta, status, links }
 }
 defineProps<Props>()
 
-const { isIntroLoaderComplete } = useIntroLoader()
+const motionController = useMotionController('aboutIntro')
+const nuxtApp = useNuxtApp()
+
 const bentoBoxRef = ref<any>(null)
 const avatarRef = ref<HTMLElement | null>(null)
 const nameWrapperRef = ref<HTMLElement | null>(null)
@@ -241,7 +166,6 @@ const metaRef = ref<HTMLElement | null>(null)
 const statusRef = ref<HTMLElement | null>(null)
 const linksRef = ref<HTMLElement | null>(null)
 
-let hasAnimated = false
 let storedNameSplit: any = null
 let storedTitleSplit: any = null
 let storedDescriptionSplit: any = null
@@ -265,293 +189,391 @@ let storedElements: {
   links: null
 }
 
-function animateIntro() {
-  if (import.meta.server || hasAnimated) return
+/**
+ * Create splits for text elements
+ */
+function createNameSplit(gsap: any, SplitText: any, name: HTMLElement): any {
+  if (!SplitText || !name) return null
+  try {
+    const nameSplit = new SplitText(name, { type: 'chars' })
+    if (nameSplit.chars && nameSplit.chars.length > 0) {
+      gsap.set(nameSplit.chars, {
+        opacity: 0,
+        y: 50,
+        rotationX: -90
+      })
+    }
+    return nameSplit
+  } catch (e) {
+    return null
+  }
+}
 
-  const nuxtApp = useNuxtApp()
+function createTitleSplit(gsap: any, SplitText: any, title: HTMLElement): any {
+  if (!SplitText || !title) return null
+  try {
+    const titleSplit = new SplitText(title, {
+      type: 'lines',
+      mask: 'lines',
+      smartWrap: true,
+      linesClass: 'line++',
+    })
+    if (titleSplit.lines && titleSplit.lines.length > 0) {
+      gsap.set(titleSplit.lines, {
+        opacity: 0,
+        yPercent: 100
+      })
+    }
+    return titleSplit
+  } catch (e) {
+    return null
+  }
+}
+
+function createDescriptionSplit(gsap: any, SplitText: any, description: HTMLElement): any {
+  if (!SplitText || !description) return null
+  try {
+    const descriptionSplit = new SplitText(description, {
+      type: 'lines',
+      mask: 'lines',
+      smartWrap: true,
+      linesClass: 'line++',
+    })
+    if (descriptionSplit.lines && descriptionSplit.lines.length > 0) {
+      gsap.set(descriptionSplit.lines, {
+        opacity: 0,
+        yPercent: 100
+      })
+    }
+    return descriptionSplit
+  } catch (e) {
+    return null
+  }
+}
+
+/**
+ * Enter Animation Execution - Simplified
+ */
+async function performEnterAnimation(): Promise<void> {
   const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
   const SplitText = nuxtApp.$SplitText as any
   
-  if (!gsap) {
-    hasAnimated = true
-    return
+  if (!gsap) return
+  
+  const elements = storedElements.bentoBox ? storedElements : getElements()
+  if (!elements) return
+  
+  const { bentoBox, avatar, name, title, description, meta, status, links } = elements
+  storedElements = elements
+  
+  // Cleanup old splits
+  if (storedNameSplit?.revert) { try { storedNameSplit.revert() } catch (e) {} }
+  if (storedTitleSplit?.revert) { try { storedTitleSplit.revert() } catch (e) {} }
+  if (storedDescriptionSplit?.revert) { try { storedDescriptionSplit.revert() } catch (e) {} }
+  storedNameSplit = null
+  storedTitleSplit = null
+  storedDescriptionSplit = null
+  
+  // Ensure elements are visible
+  gsap.set(bentoBox, { visibility: 'visible' })
+  if (avatar) gsap.set(avatar, { visibility: 'visible' })
+  if (status) gsap.set(status, { visibility: 'visible' })
+  if (name) gsap.set(name, { visibility: 'visible' })
+  if (title) gsap.set(title, { visibility: 'visible' })
+  if (description) gsap.set(description, { visibility: 'visible' })
+  if (meta) gsap.set(meta, { visibility: 'visible' })
+  if (links) gsap.set(links, { visibility: 'visible' })
+  
+  // Create fresh splits
+  storedNameSplit = name ? createNameSplit(gsap, SplitText, name) : null
+  storedTitleSplit = title ? createTitleSplit(gsap, SplitText, title) : null
+  storedDescriptionSplit = description ? createDescriptionSplit(gsap, SplitText, description) : null
+  
+  const tl = gsap.timeline()
+  
+  // 1. Bento box
+  tl.to(bentoBox, {
+    opacity: 1,
+    scale: 1,
+    y: 0,
+    rotation: 0,
+    duration: 0.5,
+    ease: 'power2.out'
+  })
+  
+  // 2. Avatar and status
+  const boxElements = [avatar, status].filter(Boolean) as HTMLElement[]
+  if (boxElements.length > 0) {
+    tl.to(boxElements, {
+      opacity: 1,
+      scale: 1,
+      y: 0,
+      rotation: 0,
+      duration: 0.4,
+      stagger: 0.1,
+      ease: 'power2.out'
+    }, '-=0.3')
   }
   
-  nextTick(() => {
-    const bentoBox = bentoBoxRef.value?.el || bentoBoxRef.value?.$el || bentoBoxRef.value
-    const avatar = avatarRef.value
-    const name = nameRef.value
-    const title = titleRef.value
-    const description = descriptionRef.value
-    const meta = metaRef.value
-    const status = statusRef.value
-    const links = linksRef.value
-    
-    if (!bentoBox || !name || !title || !description) {
-      setTimeout(() => animateIntro(), 50)
-      return
-    }
-    
-    // Split name text (like IntroLoader)
-    let nameSplit: any = null
-    try {
-      if (SplitText) {
-        nameSplit = new SplitText(name, { 
-          type: 'chars',
-        })
-        if (nameSplit.chars && nameSplit.chars.length > 0) {
-          gsap.set(nameSplit.chars, {
-            opacity: 0,
-            y: 50,
-            rotationX: -90
+  // 3. Name chars
+  if (storedNameSplit?.chars && storedNameSplit.chars.length > 0) {
+    if (name) tl.to(name, { opacity: 1, duration: 0.001 }, '-=0.3')
+    tl.to(storedNameSplit.chars, {
+      opacity: 1,
+      y: 0,
+      rotationX: 0,
+      duration: 0.4,
+      stagger: { amount: 0.3, from: 'start' },
+      ease: 'power2.out',
+      onComplete: () => {
+        // Ensure all chars are fully visible
+        if (storedNameSplit?.chars) {
+          storedNameSplit.chars.forEach((char: HTMLElement) => {
+            gsap.set(char, { opacity: 1, y: 0, rotationX: 0 })
           })
         }
-        storedNameSplit = nameSplit
       }
-    } catch (e) {
-      // SplitText failed, continue without it
-    }
-    
-    // Split title into lines with mask
-    let titleSplit: any = null
-    try {
-      if (SplitText && title) {
-        titleSplit = new SplitText(title, { 
-          type: 'lines',
-          mask: 'lines',
-          smartWrap: true,
-          linesClass: 'line++',
-        })
-        if (titleSplit.lines && titleSplit.lines.length > 0) {
-          gsap.set(titleSplit.lines, {
-            opacity: 0,
-            yPercent: 100
-          })
-        }
-        storedTitleSplit = titleSplit
-      }
-    } catch (e) {
-      // SplitText failed, continue without it
-    }
-    
-    // Split description into lines with mask
-    let descriptionSplit: any = null
-    try {
-      if (SplitText && description) {
-        descriptionSplit = new SplitText(description, { 
-          type: 'lines',
-          mask: 'lines',
-          smartWrap: true,
-          linesClass: 'line++',
-        })
-        if (descriptionSplit.lines && descriptionSplit.lines.length > 0) {
-          gsap.set(descriptionSplit.lines, {
-            opacity: 0,
-            yPercent: 100
-          })
-        }
-        storedDescriptionSplit = descriptionSplit
-      }
-    } catch (e) {
-      // SplitText failed, continue without it
-    }
-    
-    // Collect elements for animation
-    const boxElements = [
-      avatar,
-      status
-    ].filter(Boolean) as HTMLElement[]
-    
-    const textElements = [
-      meta,
-      links
-    ].filter(Boolean) as HTMLElement[]
-    
-    storedElements = { bentoBox, avatar, name, title, description, meta, status, links }
-    
-    // Create master timeline (matching IntroLoader pattern)
-    const tl = gsap.timeline()
-    
-    // 1. Animate bento box first (like IntroLoader nameBox) with bounce
-    tl.fromTo(bentoBox,
-      {
-        opacity: 0,
-        scale: 0.8,
-        y: 30,
-        rotation: -5
-      },
-      {
-        opacity: 1,
-        scale: 1,
-        y: 0,
-        rotation: 0,
-        duration: 0.6,
-        ease: 'back.out(1.4)'
-      }
-    )
-    
-    // 2. Animate avatar and status boxes with bounce
-    tl.fromTo(boxElements,
-      {
-        opacity: 0,
-        scale: 0.8,
-        y: 30,
-        rotation: -5
-      },
-      {
-        opacity: 1,
-        scale: 1,
-        y: 0,
-        rotation: 0,
-        duration: 0.6,
-        stagger: {
-          amount: 0.3,
-          from: 'start'
-        },
-        ease: 'back.out(1.4)'
-      }, '-=0.3')
-    
-    // 3. Animate name characters with stagger and 3D rotation
-    if (nameSplit && nameSplit.chars) {
-      if (name) { tl.to(name, { opacity: 1, duration: 0.001 }, '-=0.3') }
-      tl.to(nameSplit.chars, {
-        opacity: 1,
-        y: 0,
-        rotationX: 0,
-        duration: 0.5,
-        stagger: {
-          amount: 0.4,
-          from: 'start'
-        },
-        ease: 'power3.out'
-      }, '-=0.3')
-    } else {
-      // Fallback if SplitText not available
-      tl.fromTo(name,
-        {
-          opacity: 0,
-          y: 20
-        },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.4,
-          ease: 'power2.out'
-        }, '-=0.2')
-    }
-    
-    // 4. Animate title lines with mask reveal
-    if (titleSplit && titleSplit.lines) {
-      if (title) { tl.to(title, { opacity: 1, duration: 0.001 }, '-=0.25') }
-      tl.to(titleSplit.lines, {
-        opacity: 1,
-        yPercent: 0,
-        duration: 0.5,
-        stagger: {
-          amount: 0.3,
-          from: 'start'
-        },
-        ease: 'power2.out'
-      }, '-=0.2')
-    } else if (title) {
-      // Fallback if SplitText not available
-      tl.fromTo(title,
-        {
-          opacity: 0,
-          y: 10
-        },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.4,
-          ease: 'power2.out'
-        }, '-=0.2')
-    }
-    
-    // 5. Animate description lines with mask reveal
-    if (descriptionSplit && descriptionSplit.lines) {
-      if (description) { tl.to(description, { opacity: 1, duration: 0.001 }, '-=0.25') }
-      tl.to(descriptionSplit.lines, {
-        opacity: 1,
-        yPercent: 0,
-        duration: 0.5,
-        stagger: {
-          amount: 0.3,
-          from: 'start'
-        },
-        ease: 'power2.out'
-      }, '-=0.3')
-    } else if (description) {
-      // Fallback if SplitText not available
-      tl.fromTo(description,
-        {
-          opacity: 0,
-          y: 10
-        },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.4,
-          ease: 'power2.out'
-        }, '-=0.2')
-    }
-    
-    // 6. Animate text elements with subtle delay
-    tl.fromTo(textElements,
-      {
-        opacity: 0,
-        y: 10
-      },
-      {
-        opacity: 1,
-        y: 0,
-        duration: 0.35,
-        stagger: 0.06,
-        ease: 'power2.out'
-      }, '-=0.4')
-    
-    hasAnimated = true
-  })
+    }, '-=0.3')
+  } else if (name) {
+    tl.to(name, {
+      opacity: 1,
+      y: 0,
+      duration: 0.4,
+      ease: 'power2.out'
+    }, '-=0.3')
+  }
+  
+  // 4. Title lines
+  if (storedTitleSplit?.lines && storedTitleSplit.lines.length > 0) {
+    if (title) tl.to(title, { opacity: 1, duration: 0.001 }, '-=0.2')
+    tl.to(storedTitleSplit.lines, {
+      opacity: 1,
+      yPercent: 0,
+      duration: 0.4,
+      stagger: { amount: 0.25, from: 'start' },
+      ease: 'power2.out'
+    }, '-=0.2')
+  } else if (title) {
+    tl.to(title, { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }, '-=0.2')
+  }
+  
+  // 5. Description lines
+  if (storedDescriptionSplit?.lines && storedDescriptionSplit.lines.length > 0) {
+    if (description) tl.to(description, { opacity: 1, duration: 0.001 }, '-=0.2')
+    tl.to(storedDescriptionSplit.lines, {
+      opacity: 1,
+      yPercent: 0,
+      duration: 0.4,
+      stagger: { amount: 0.25, from: 'start' },
+      ease: 'power2.out'
+    }, '-=0.2')
+  } else if (description) {
+    tl.to(description, { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }, '-=0.2')
+  }
+  
+  // 6. Text elements
+  const textElements = [meta, links].filter(Boolean) as HTMLElement[]
+  if (textElements.length > 0) {
+    tl.to(textElements, {
+      opacity: 1,
+      y: 0,
+      duration: 0.3,
+      stagger: 0.05,
+      ease: 'power2.out'
+    }, '-=0.3')
+  }
+  
+  await tl.then()
 }
 
-// Watch for intro loader completion
-watch(isIntroLoaderComplete, (complete) => {
-  if (complete && !hasAnimated) {
-    setTimeout(() => {
-      animateIntro()
-    }, 150)
-  }
-})
-
-onMounted(() => {
-  registerExitAnimation('aboutIntro', animateExit)
+/**
+ * Exit Animation Execution
+ */
+async function performExitAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  const SplitText = nuxtApp.$SplitText as any
   
-  nextTick(() => {
-    if (!storedElements.bentoBox) {
-      const bentoBox = bentoBoxRef.value?.el || bentoBoxRef.value?.$el || bentoBoxRef.value
-      storedElements = {
-        bentoBox,
-        avatar: avatarRef.value,
-        name: nameRef.value,
-        title: titleRef.value,
-        description: descriptionRef.value,
-        meta: metaRef.value,
-        status: statusRef.value,
-        links: linksRef.value
+  if (!gsap) return
+  
+  const { bentoBox, avatar, name, title, description, meta, status, links } = storedElements
+  
+  if (!bentoBox) return
+  
+  // Create splits if needed for exit
+  let nameSplit = storedNameSplit
+  let titleSplit = storedTitleSplit
+  let descriptionSplit = storedDescriptionSplit
+  
+  if (!nameSplit && name) {
+    try {
+      if (SplitText) {
+        nameSplit = new SplitText(name, { type: 'chars' })
       }
+    } catch (e) {
+      nameSplit = null
+    }
+  }
+  
+  if (!titleSplit && title) {
+    try {
+      if (SplitText) {
+        titleSplit = new SplitText(title, {
+          type: 'lines',
+          mask: 'lines',
+          smartWrap: true,
+          linesClass: 'line++',
+        })
+      }
+    } catch (e) {
+      titleSplit = null
+    }
+  }
+  
+  if (!descriptionSplit && description) {
+    try {
+      if (SplitText) {
+        descriptionSplit = new SplitText(description, {
+          type: 'lines',
+          mask: 'lines',
+          smartWrap: true,
+          linesClass: 'line++',
+        })
+      }
+    } catch (e) {
+      descriptionSplit = null
+    }
+  }
+  
+  const tl = gsap.timeline({
+    onComplete: () => {
+      // Cleanup splits
+      if (nameSplit?.revert) { try { nameSplit.revert() } catch (e) {} }
+      if (titleSplit?.revert) { try { titleSplit.revert() } catch (e) {} }
+      if (descriptionSplit?.revert) { try { descriptionSplit.revert() } catch (e) {} }
+      storedNameSplit = null
+      storedTitleSplit = null
+      storedDescriptionSplit = null
+      
+      // Reset elements to initial enter state
+      gsap.set(bentoBox, { 
+        opacity: 0, 
+        scale: 0.8, 
+        y: 30, 
+        rotation: -5, 
+        visibility: 'inherit',
+        zIndex: 'auto',
+        clearProps: 'transform'
+      })
+      if (avatar) gsap.set(avatar, { 
+        opacity: 0, 
+        scale: 0.8, 
+        y: 30, 
+        rotation: -5, 
+        visibility: 'inherit',
+        clearProps: 'transform'
+      })
+      if (name) gsap.set(name, { opacity: 0, y: 20, visibility: 'inherit', clearProps: 'transform' })
+      if (title) gsap.set(title, { opacity: 0, y: 10, visibility: 'inherit', clearProps: 'transform' })
+      if (description) gsap.set(description, { opacity: 0, y: 10, visibility: 'inherit', clearProps: 'transform' })
+      if (meta) gsap.set(meta, { opacity: 0, y: 10, visibility: 'inherit', clearProps: 'transform' })
+      if (status) gsap.set(status, { 
+        opacity: 0, 
+        scale: 0.8, 
+        y: 30, 
+        rotation: -5, 
+        visibility: 'inherit',
+        clearProps: 'transform'
+      })
+      if (links) gsap.set(links, { opacity: 0, y: 10, visibility: 'inherit', clearProps: 'transform' })
     }
   })
   
-  if (isIntroLoaderComplete.value && !hasAnimated) {
-    setTimeout(() => {
-      animateIntro()
-    }, 150)
+  const contentDuration = 0.5
+  
+  // Name chars out
+  if (nameSplit?.chars && nameSplit.chars.length > 0) {
+    tl.to(nameSplit.chars, {
+      yPercent: -120,
+      rotationX: 90,
+      autoAlpha: 0,
+      duration: contentDuration,
+      stagger: { amount: 0.25, from: 'end' },
+      ease: 'power2.in'
+    }, 0)
   }
+  if (name) tl.to(name, { autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
+  
+  // Title lines out
+  if (titleSplit?.lines && titleSplit.lines.length > 0) {
+    tl.to(titleSplit.lines, {
+      yPercent: -100,
+      autoAlpha: 0,
+      duration: contentDuration,
+      stagger: { amount: 0.2, from: 'end' },
+      ease: 'power2.in'
+    }, 0)
+  }
+  if (title) tl.to(title, { autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
+  
+  // Description lines out
+  if (descriptionSplit?.lines && descriptionSplit.lines.length > 0) {
+    tl.to(descriptionSplit.lines, {
+      yPercent: -100,
+      autoAlpha: 0,
+      duration: contentDuration,
+      stagger: { amount: 0.25, from: 'end' },
+      ease: 'power2.in'
+    }, 0)
+  }
+  if (description) tl.to(description, { autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
+  
+  // Meta & links fade/slide
+  const textElements = [meta, links].filter(Boolean) as HTMLElement[]
+  if (textElements.length > 0) {
+    tl.to(textElements, { y: -10, autoAlpha: 0, duration: contentDuration - 0.1, stagger: 0.06, ease: 'power2.in' }, 0)
+  }
+  
+  // Avatar & status scale out
+  const boxElements = [avatar, status].filter(Boolean) as HTMLElement[]
+  if (boxElements.length > 0) {
+    tl.to(boxElements, { scale: 0, autoAlpha: 0, duration: contentDuration, stagger: 0.08, ease: 'back.in(1.7)' }, 0)
+  }
+  
+  // Container out slightly after content
+  const containerDelay = contentDuration * 0.85
+  tl.to(bentoBox, {
+    autoAlpha: 0,
+    scale: 0.85,
+    y: -30,
+    rotation: 4,
+    duration: 0.5,
+    ease: 'power2.in'
+  }, containerDelay)
+  
+  await tl.then()
+}
+
+onMounted(() => {
+  // Register with motion controller
+  motionController.register({
+    enter: performEnterAnimation,
+    exit: performExitAnimation
+  })
+  
+  // Store elements
+  nextTick(() => {
+    const elements = getElements()
+    if (elements) {
+      storedElements = elements
+    }
+  })
 })
 
 onUnmounted(() => {
-  unregisterExitAnimation('aboutIntro')
-  hasAnimated = false
+  motionController.unregister()
+  if (storedNameSplit?.revert) { try { storedNameSplit.revert() } catch (e) {} }
+  if (storedTitleSplit?.revert) { try { storedTitleSplit.revert() } catch (e) {} }
+  if (storedDescriptionSplit?.revert) { try { storedDescriptionSplit.revert() } catch (e) {} }
   storedNameSplit = null
   storedTitleSplit = null
   storedDescriptionSplit = null

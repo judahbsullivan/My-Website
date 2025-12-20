@@ -193,12 +193,13 @@ function createTitleSplit(gsap: any, SplitText: any, title: HTMLElement): any {
   if (!SplitText) return null
   
   try {
-        gsap.set(title, { lineHeight: '0.9' })
+        // gsap.set(title, { lineHeight: '0.9' })
     const titleSplit = new SplitText(title, {
-          type: 'chars',
+          type: 'chars, sentences',
           mask: 'chars',
           smartWrap: true,
           charsClass: 'char++',
+          linesClass: 'line++',
         })
     
         if (titleSplit.chars && titleSplit.chars.length > 0) {

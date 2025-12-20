@@ -53,7 +53,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { useNuxtApp } from '#app'
-import { registerExitAnimation, unregisterExitAnimation } from '../../composables/usePageExitAnimations'
+import { useMotionController } from '../../composables/useMotionController'
 import type { Project } from '~/../../shared/types'
 
 interface Props {
@@ -62,6 +62,8 @@ interface Props {
 
 defineProps<Props>()
 
+const motionController = useMotionController('projectsGrid')
+const nuxtApp = useNuxtApp()
 const config = useRuntimeConfig()
 const apiBase = config.public.apiBase
 
@@ -76,7 +78,6 @@ function setCardRef(el: any, index: number) {
   cardRefs.value[index] = el as any
 }
 
-let scrollTriggers: any[] = []
 let storedTitleSplit: any = null
 let storedElements: {
   container: HTMLElement | null
@@ -116,196 +117,211 @@ const getVariant = (index: number): 'primary' | 'secondary' | 'success' | 'warni
   return variants[index % variants.length] || 'default'
 }
 
-function setupScrollAnimation() {
-  if (import.meta.server) return
-  const nuxtApp = useNuxtApp()
-  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-  const SplitText = nuxtApp.$SplitText as any
-  if (!gsap) return
-
-  import('gsap/ScrollTrigger').then((stModule) => {
-    const ScrollTrigger = stModule.default || stModule
-    if (ScrollTrigger && gsap.registerPlugin) gsap.registerPlugin(ScrollTrigger)
-
-    nextTick(() => {
-      const container = gridWrapperRef.value
-      const titleComponent = titleRef.value as any
-      const title = titleComponent?.el || titleComponent?.$el || (titleWrapperRef.value?.querySelector('h2, h3, h4') as HTMLElement)
-      const cards = cardRefs.value.map(resolveEl).filter(Boolean) as HTMLElement[]
-
-      if (!container || !title) return
-
-      let titleSplit: any = null
-      try {
-        if (SplitText) {
-          titleSplit = new SplitText(title, {
-            type: 'chars',
-            mask: 'chars',
-            smartWrap: true,
-            charsClass: 'char++',
-          })
-          if (titleSplit.chars && titleSplit.chars.length > 0) {
-            titleSplit.chars.forEach((char: HTMLElement) => {
-              gsap.set(char, { opacity: 0, yPercent: 120, rotationX: -90, lineHeight: '0.9' })
-            })
-          }
-        }
-      } catch (e) {
-        titleSplit = null
-      }
-
-      gsap.set(container, { opacity: 0, scale: 0.95, y: 24 })
-      if (cards.length > 0) gsap.set(cards, { opacity: 0, y: 18, scale: 0.9, rotation: -3 })
-
-      const tl = gsap.timeline({
-        scrollTrigger: {
-          trigger: container,
-          start: 'top 80%',
-          once: true
-        }
-      })
-
-      tl.to(container, {
-        opacity: 1,
-        scale: 1,
-        y: 0,
-        duration: 0.6,
-        ease: 'power3.out'
-      })
-
-      if (titleSplit && titleSplit.chars) {
-        tl.to(titleSplit.chars, {
-          opacity: 1,
-          yPercent: 0,
-          rotationX: 0,
-          duration: 0.5,
-          stagger: { amount: 0.35, from: 'start' },
-          ease: 'power3.out'
-        }, '-=0.35')
-      } else {
-        tl.fromTo(title,
-          { opacity: 0, y: 10 },
-          { opacity: 1, y: 0, duration: 0.45, ease: 'power2.out' },
-          '-=0.25'
-        )
-      }
-
-      if (cards.length > 0) {
-        tl.to(cards, {
-          opacity: 1,
-          y: 0,
-          scale: 1,
-          rotation: 0,
-          duration: 0.45,
-          stagger: 0.05,
-          ease: 'power2.out'
-        }, '-=0.35')
-      }
-
-      storedElements = { container, title, cards }
-      storedTitleSplit = titleSplit
-      scrollTriggers.push(tl)
-    })
-  }).catch(() => {
-    console.warn('ScrollTrigger not available')
-  })
+/**
+ * Get DOM elements from Vue refs
+ */
+function getElements() {
+  const container = gridWrapperRef.value
+  const titleComponent = titleRef.value as any
+  const title = titleComponent?.el || titleComponent?.$el || (titleWrapperRef.value?.querySelector('h2, h3, h4') as HTMLElement)
+  const cards = cardRefs.value.map(resolveEl).filter(Boolean) as HTMLElement[]
+  
+  if (!container || !title) return null
+  
+  return { container, title, cards }
 }
 
-function animateExit(): Promise<void> {
-  return new Promise((resolve) => {
-    if (import.meta.server) return resolve()
-    const nuxtApp = useNuxtApp()
-    const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-    const SplitText = nuxtApp.$SplitText as any
-    if (!gsap) return resolve()
-
-    const container = storedElements.container || gridWrapperRef.value
-    const titleComponent = titleRef.value as any
-    const title = storedElements.title || titleComponent?.el || titleComponent?.$el || (titleWrapperRef.value?.querySelector('h2, h3, h4') as HTMLElement)
-    const cards = storedElements.cards && storedElements.cards.length > 0
-      ? storedElements.cards
-      : (cardRefs.value.map(resolveEl).filter(Boolean) as HTMLElement[])
-
-    if (!container) return resolve()
-
-    let titleSplit = storedTitleSplit
-    if (!titleSplit && SplitText && title) {
-      try {
-        titleSplit = new SplitText(title, {
-          type: 'chars',
-          mask: 'chars',
-          smartWrap: true,
-          charsClass: 'char++',
-        })
-      } catch (e) {
-        titleSplit = null
-      }
-    }
-
-    const tl = gsap.timeline({
-      onComplete: () => {
-        try { titleSplit?.revert?.() } catch (e) { }
-        resolve()
-      }
+/**
+ * Create title split for enter animation
+ */
+function createTitleSplit(gsap: any, SplitText: any, title: HTMLElement): any {
+  if (!SplitText || !title) return null
+  try {
+    const titleSplit = new SplitText(title, {
+      type: 'chars',
+      mask: 'chars',
+      smartWrap: true,
+      charsClass: 'char++',
     })
-
-    const contentDuration = 0.5
-
-    if (titleSplit && titleSplit.chars && titleSplit.chars.length > 0) {
-      tl.to(titleSplit.chars, {
-        yPercent: -120,
-        rotationX: 90,
-        autoAlpha: 0,
-        duration: contentDuration,
-        stagger: { amount: 0.25, from: 'end' },
-        ease: 'power2.in'
-      }, 0)
-    } else if (title) {
-      tl.to(title, { y: -10, autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
+    if (titleSplit.chars && titleSplit.chars.length > 0) {
+      titleSplit.chars.forEach((char: HTMLElement) => {
+        gsap.set(char, { opacity: 0, yPercent: 120, rotationX: -90, lineHeight: '0.9' })
+      })
     }
+    return titleSplit
+  } catch (e) {
+    return null
+  }
+}
 
-    if (cards.length > 0) {
-      tl.to(cards, {
-        y: -12,
-        scale: 0.9,
-        autoAlpha: 0,
-        duration: contentDuration,
-        stagger: 0.05,
-        ease: 'back.in(1.6)'
-      }, 0)
-    }
-
-    tl.to(container, {
-      autoAlpha: 0,
-      scale: 0.85,
-      y: -28,
-      rotation: 4,
-      duration: 0.5,
-      ease: 'power2.in'
-    }, contentDuration * 0.85)
+/**
+ * Enter Animation Execution - Simplified
+ */
+async function performEnterAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  const SplitText = nuxtApp.$SplitText as any
+  
+  if (!gsap) return
+  
+  const elements = storedElements.container ? storedElements : getElements()
+  if (!elements) return
+  
+  const { container, title, cards } = elements
+  storedElements = elements
+  
+  // Cleanup old splits
+  if (storedTitleSplit?.revert) { try { storedTitleSplit.revert() } catch (e) {} }
+  storedTitleSplit = null
+  
+  // Ensure elements are visible
+  gsap.set(container, { visibility: 'visible' })
+  if (title) gsap.set(title, { visibility: 'visible' })
+  if (cards.length > 0) {
+    cards.forEach(card => gsap.set(card, { visibility: 'visible' }))
+  }
+  
+  // Create fresh splits
+  storedTitleSplit = title ? createTitleSplit(gsap, SplitText, title) : null
+  
+  const tl = gsap.timeline()
+  
+  tl.to(container, {
+    opacity: 1,
+    scale: 1,
+    y: 0,
+    duration: 0.5,
+    ease: 'power2.out'
   })
+  
+  if (storedTitleSplit?.chars && storedTitleSplit.chars.length > 0) {
+    tl.to(title, { opacity: 1, duration: 0.001 }, '-=0.3')
+    tl.to(storedTitleSplit.chars, {
+      opacity: 1,
+      yPercent: 0,
+      rotationX: 0,
+      duration: 0.4,
+      stagger: { amount: 0.3, from: 'start' },
+      ease: 'power2.out'
+    }, '-=0.3')
+  } else if (title) {
+    tl.to(title, {
+      opacity: 1,
+      y: 0,
+      duration: 0.4,
+      ease: 'power2.out'
+    }, '-=0.2')
+  }
+  
+  if (cards.length > 0) {
+    tl.to(cards, {
+      opacity: 1,
+      y: 0,
+      scale: 1,
+      rotation: 0,
+      duration: 0.4,
+      stagger: 0.04,
+      ease: 'power2.out'
+    }, '-=0.3')
+  }
+  
+  await tl.then()
+}
+
+/**
+ * Exit Animation Execution
+ */
+async function performExitAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  const SplitText = nuxtApp.$SplitText as any
+  
+  if (!gsap) return
+  
+  const { container, title, cards } = storedElements
+  if (!container) return
+  
+  let titleSplit = storedTitleSplit
+  if (!titleSplit && SplitText && title) {
+    try {
+      titleSplit = new SplitText(title, {
+        type: 'chars',
+        mask: 'chars',
+        smartWrap: true,
+        charsClass: 'char++',
+      })
+    } catch (e) {
+      titleSplit = null
+    }
+  }
+  
+  const tl = gsap.timeline({
+    onComplete: () => {
+      if (titleSplit?.revert) { try { titleSplit.revert() } catch (e) {} }
+      storedTitleSplit = null
+      
+      // Reset elements
+      gsap.set(container, { opacity: 0, scale: 0.95, y: 24, visibility: 'inherit', clearProps: 'transform' })
+      if (title) gsap.set(title, { opacity: 0, y: 10, visibility: 'inherit', clearProps: 'transform' })
+      if (cards.length > 0) {
+        gsap.set(cards, { opacity: 0, y: 18, scale: 0.9, rotation: -3, visibility: 'inherit', clearProps: 'transform' })
+      }
+    }
+  })
+  
+  const contentDuration = 0.5
+  
+  if (titleSplit?.chars && titleSplit.chars.length > 0) {
+    tl.to(titleSplit.chars, {
+      yPercent: -120,
+      rotationX: 90,
+      autoAlpha: 0,
+      duration: contentDuration,
+      stagger: { amount: 0.25, from: 'end' },
+      ease: 'power2.in'
+    }, 0)
+  } else if (title) {
+    tl.to(title, { y: -10, autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
+  }
+  
+  if (cards.length > 0) {
+    tl.to(cards, {
+      y: -12,
+      scale: 0.9,
+      autoAlpha: 0,
+      duration: contentDuration,
+      stagger: 0.05,
+      ease: 'back.in(1.6)'
+    }, 0)
+  }
+  
+  tl.to(container, {
+    autoAlpha: 0,
+    scale: 0.85,
+    y: -28,
+    rotation: 4,
+    duration: 0.5,
+    ease: 'power2.in'
+  }, contentDuration * 0.85)
+  
+  await tl.then()
 }
 
 onMounted(() => {
-  registerExitAnimation('projectsGrid', animateExit)
+  motionController.register({
+    enter: performEnterAnimation,
+    exit: performExitAnimation
+  })
+  
   nextTick(() => {
-    if (!storedElements.container) {
-      const container = gridWrapperRef.value
-      const titleComponent = titleRef.value as any
-      const title = titleComponent?.el || titleComponent?.$el || (titleWrapperRef.value?.querySelector('h2, h3, h4') as HTMLElement)
-      storedElements = { container, title, cards: cardRefs.value.map(resolveEl).filter(Boolean) as HTMLElement[] }
+    const elements = getElements()
+    if (elements) {
+      storedElements = elements
     }
   })
-  setupScrollAnimation()
 })
 
 onUnmounted(() => {
-  unregisterExitAnimation('projectsGrid')
-  scrollTriggers.forEach((st) => {
-    if (st?.scrollTrigger) st.scrollTrigger.kill()
-    if (st?.kill) st.kill()
-  })
-  scrollTriggers = []
+  motionController.unregister()
+  if (storedTitleSplit?.revert) { try { storedTitleSplit.revert() } catch (e) {} }
   storedTitleSplit = null
   storedElements = { container: null, title: null, cards: [] }
 })
