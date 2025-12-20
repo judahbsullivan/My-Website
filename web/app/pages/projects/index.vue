@@ -22,7 +22,6 @@
 
 <script setup lang="ts">
 import type { Project } from '~/../../shared/types'
-import { runAllExitAnimations } from '~/composables/usePageExitAnimations'
 
 const config = useRuntimeConfig()
 const apiBase = config.public.apiBase
@@ -31,21 +30,7 @@ useHead({
   title: 'Projects | Judah Sullivan',
 })
 
-definePageMeta({
-  pageTransition: {
-    name: 'projects-page',
-    mode: 'out-in',
-    onLeave: async (_el: Element, done: () => void) => {
-      if (import.meta.server) return done()
-      try {
-        await runAllExitAnimations()
-      } catch (e) {
-        console.warn('[Projects] Exit animation error:', e)
-      }
-      done()
-    }
-  }
-})
+// Page transitions are handled globally by transitions.client.ts plugin
 
 const headerData = {
   title: 'Projects',

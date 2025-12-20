@@ -68,10 +68,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { useNuxtApp } from '#app'
-import { useIntroLoader } from '../../composables/useIntroLoader'
-import { registerExitAnimation, unregisterExitAnimation } from '../../composables/usePageExitAnimations'
+import { useMotionController } from '../../composables/useMotionController'
 
 interface Props {
   statsData: {
@@ -94,14 +93,15 @@ interface Props {
 
 defineProps<Props>()
 
-const { isIntroLoaderComplete } = useIntroLoader()
+const motionController = useMotionController('aboutStats')
+const nuxtApp = useNuxtApp()
+
 const bentoBoxRef = ref<any>(null)
 const titleRef = ref<HTMLElement | null>(null)
 const statsRef = ref<HTMLElement | null>(null)
 const statItemRefs = ref<(HTMLElement | null)[]>([])
 const githubStatsRef = ref<HTMLElement | null>(null)
 
-let hasAnimated = false
 let storedElements: {
   bentoBox: HTMLElement | null
   title: HTMLElement | null
@@ -114,181 +114,168 @@ let storedElements: {
   githubStats: null
 }
 
-function animateStats() {
-  if (import.meta.server || hasAnimated) return
+/**
+ * Get DOM elements from Vue refs
+ */
+function getElements() {
+  const bentoBox = bentoBoxRef.value?.el || bentoBoxRef.value?.$el || bentoBoxRef.value
+  const title = titleRef.value
+  const statItems = statItemRefs.value.filter(Boolean) as HTMLElement[]
+  const githubStats = githubStatsRef.value
+  
+  if (!bentoBox || !title) return null
+  
+  return { bentoBox, title, statItems, githubStats }
+}
 
-  const nuxtApp = useNuxtApp()
+/**
+ * Enter Animation Execution - Simplified
+ */
+async function performEnterAnimation(): Promise<void> {
   const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
   
-  if (!gsap) {
-    hasAnimated = true
-    return
+  if (!gsap) return
+  
+  const elements = storedElements.bentoBox ? storedElements : getElements()
+  if (!elements) return
+  
+  const { bentoBox, title, statItems, githubStats } = elements
+  storedElements = elements
+  
+  const allTextElements = [
+    ...statItems,
+    ...(githubStats ? [githubStats] : [])
+  ].filter(Boolean) as HTMLElement[]
+  
+  // Ensure elements are visible
+  gsap.set(bentoBox, { visibility: 'visible' })
+  if (title) gsap.set(title, { visibility: 'visible' })
+  if (allTextElements.length > 0) {
+    allTextElements.forEach(el => gsap.set(el, { visibility: 'visible' }))
   }
   
-  nextTick(() => {
-    const bentoBox = bentoBoxRef.value?.el || bentoBoxRef.value?.$el || bentoBoxRef.value
-    const title = titleRef.value
-    const stats = statsRef.value
-    
-    if (!bentoBox || !title || !stats) {
-      setTimeout(() => animateStats(), 50)
-      return
-    }
-    
-    // Create master timeline (matching IntroLoader pattern)
-    const tl = gsap.timeline()
-    
-    // 1. Animate bento box with bounce (like IntroLoader nameBox)
-    tl.fromTo(bentoBox,
-      {
-        opacity: 0,
-        scale: 0.8,
-        y: 30,
-        rotation: -5
-      },
-      {
-        opacity: 1,
-        scale: 1,
-        y: 0,
-        rotation: 0,
-        duration: 0.6,
-        ease: 'back.out(1.4)'
-      }
-    )
-    
-    // 2. Animate title with subtle fade
-    tl.fromTo(title,
-      {
-        opacity: 0,
-        y: 10
-      },
-      {
-        opacity: 1,
-        y: 0,
-        duration: 0.4,
-        ease: 'power2.out'
-      }, '-=0.3')
-    
-    // 3. Animate stat items with stagger (like IntroLoader text elements)
-    const statItems = statItemRefs.value.filter(Boolean) as HTMLElement[]
-    const allTextElements = [
-      ...statItems,
-      ...(githubStatsRef.value ? [githubStatsRef.value] : [])
-    ].filter(Boolean) as HTMLElement[]
-    
-    storedElements = {
-      bentoBox,
-      title,
-      statItems,
-      githubStats: githubStatsRef.value
-    }
-    
-    tl.fromTo(allTextElements,
-      {
-        opacity: 0,
-        y: 10
-      },
-      {
-        opacity: 1,
-        y: 0,
-        duration: 0.35,
-        stagger: 0.06,
-        ease: 'power2.out'
-      }, '-=0.4')
-    
-    hasAnimated = true
+  const tl = gsap.timeline()
+  
+  tl.to(bentoBox, {
+    opacity: 1,
+    scale: 1,
+    y: 0,
+    rotation: 0,
+    duration: 0.5,
+    ease: 'power2.out'
   })
-}
-
-function animateExit(): Promise<void> {
-  return new Promise((resolve) => {
-    if (import.meta.server) return resolve()
-    const nuxtApp = useNuxtApp()
-    const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-    if (!gsap) return resolve()
-    
-    const bentoBox = storedElements.bentoBox || bentoBoxRef.value?.el || bentoBoxRef.value?.$el || bentoBoxRef.value
-    const title = storedElements.title || titleRef.value
-    const statItems = storedElements.statItems && storedElements.statItems.length > 0
-      ? storedElements.statItems
-      : (statItemRefs.value.filter(Boolean) as HTMLElement[])
-    const githubStatsEl = storedElements.githubStats || githubStatsRef.value
-    
-    if (!bentoBox) return resolve()
-    
-    const tl = gsap.timeline({
-      onComplete: () => resolve()
-    })
-    
-    const contentDuration = 0.5
-    
-    // Title out
-    if (title) {
-      tl.to(title, { y: -10, autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
-    }
-    
-    // Stats out
-    const allTextElements = [
-      ...statItems,
-      ...(githubStatsEl ? [githubStatsEl] : [])
-    ].filter(Boolean) as HTMLElement[]
-    if (allTextElements.length > 0) {
-      tl.to(allTextElements, {
-        y: -12,
-        autoAlpha: 0,
-        duration: contentDuration,
-        stagger: 0.06,
-        ease: 'power2.in'
-      }, 0)
-    }
-    
-    // Container out after content
-    const containerDelay = contentDuration * 0.85
-    tl.to(bentoBox, {
-      autoAlpha: 0,
-      scale: 0.85,
-      y: -30,
-      rotation: 4,
-      duration: 0.5,
-      ease: 'power2.in'
-    }, containerDelay)
-  })
-}
-
-// Watch for intro loader completion
-watch(isIntroLoaderComplete, (complete) => {
-  if (complete && !hasAnimated) {
-    setTimeout(() => {
-      animateStats()
-    }, 150)
+  
+  if (title) {
+    tl.to(title, {
+      opacity: 1,
+      y: 0,
+      duration: 0.4,
+      ease: 'power2.out'
+    }, '-=0.3')
   }
-})
+  
+  if (allTextElements.length > 0) {
+    tl.to(allTextElements, {
+      opacity: 1,
+      y: 0,
+      duration: 0.3,
+      stagger: 0.05,
+      ease: 'power2.out'
+    }, '-=0.3')
+  }
+  
+  await tl.then()
+}
+
+/**
+ * Exit Animation Execution
+ */
+async function performExitAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  
+  if (!gsap) return
+  
+  const { bentoBox, title, statItems, githubStats } = storedElements
+  
+  if (!bentoBox) return
+  
+  const tl = gsap.timeline({
+    onComplete: () => {
+      // Reset elements to initial enter state
+      gsap.set(bentoBox, { 
+        opacity: 0, 
+        scale: 0.8, 
+        y: 30, 
+        rotation: -5, 
+        visibility: 'inherit',
+        zIndex: 'auto',
+        clearProps: 'transform'
+      })
+      if (title) gsap.set(title, { opacity: 0, y: 10, visibility: 'inherit', clearProps: 'transform' })
+      const allTextElements = [
+        ...statItems,
+        ...(githubStats ? [githubStats] : [])
+      ].filter(Boolean) as HTMLElement[]
+      if (allTextElements.length > 0) {
+        gsap.set(allTextElements, { opacity: 0, y: 10, visibility: 'inherit', clearProps: 'transform' })
+      }
+    }
+  })
+  
+  const contentDuration = 0.5
+  
+  // Title out
+  if (title) {
+    tl.to(title, { y: -10, autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
+  }
+  
+  // Stats out
+  const allTextElements = [
+    ...statItems,
+    ...(githubStats ? [githubStats] : [])
+  ].filter(Boolean) as HTMLElement[]
+  if (allTextElements.length > 0) {
+    tl.to(allTextElements, {
+      y: -12,
+      autoAlpha: 0,
+      duration: contentDuration,
+      stagger: 0.06,
+      ease: 'power2.in'
+    }, 0)
+  }
+  
+  // Container out after content
+  const containerDelay = contentDuration * 0.85
+  tl.to(bentoBox, {
+    autoAlpha: 0,
+    scale: 0.85,
+    y: -30,
+    rotation: 4,
+    duration: 0.5,
+    ease: 'power2.in'
+  }, containerDelay)
+  
+  await tl.then()
+}
 
 onMounted(() => {
-  registerExitAnimation('aboutStats', animateExit)
-  
-  nextTick(() => {
-    if (!storedElements.bentoBox) {
-      const bentoBox = bentoBoxRef.value?.el || bentoBoxRef.value?.$el || bentoBoxRef.value
-      storedElements = {
-        bentoBox,
-        title: titleRef.value,
-        statItems: statItemRefs.value.filter(Boolean) as HTMLElement[],
-        githubStats: githubStatsRef.value
-      }
-    }
+  // Register with motion controller
+  motionController.register({
+    enter: performEnterAnimation,
+    exit: performExitAnimation
   })
   
-  if (isIntroLoaderComplete.value && !hasAnimated) {
-    setTimeout(() => {
-      animateStats()
-    }, 150)
-  }
+  // Store elements
+  nextTick(() => {
+    const elements = getElements()
+    if (elements) {
+      storedElements = elements
+    }
+  })
 })
 
 onUnmounted(() => {
-  unregisterExitAnimation('aboutStats')
-  hasAnimated = false
+  motionController.unregister()
   storedElements = {
     bentoBox: null,
     title: null,

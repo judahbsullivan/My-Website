@@ -25,7 +25,6 @@
 
 <script setup lang="ts">
 import type { Playground } from '~/../../shared/types'
-import { runAllExitAnimations } from '~/composables/usePageExitAnimations'
 
 const config = useRuntimeConfig()
 const apiBase = config.public.apiBase
@@ -34,21 +33,7 @@ useHead({
   title: 'Playground | Judah Sullivan',
 })
 
-definePageMeta({
-  pageTransition: {
-    name: 'playground-page',
-    mode: 'out-in',
-    onLeave: async (_el: Element, done: () => void) => {
-      if (import.meta.server) return done()
-      try {
-        await runAllExitAnimations()
-      } catch (e) {
-        console.warn('[Playground] Exit animation error:', e)
-      }
-      done()
-    }
-  }
-})
+// Page transitions are handled globally by transitions.client.ts plugin
 
 const headerData = {
   title: 'Animation Playground',

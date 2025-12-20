@@ -62,7 +62,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useNuxtApp } from '#app'
-import { registerExitAnimation, unregisterExitAnimation } from '../../composables/usePageExitAnimations'
+import { useMotionController } from '../../composables/useMotionController'
 
 interface Skill {
   name: string
@@ -114,15 +114,15 @@ const getBrandColor = (skillName: string): string => {
   return brandColors[skillName] || ''
 }
 
+const motionController = useMotionController('aboutSkills')
+const nuxtApp = useNuxtApp()
+
 // Animation refs
 const bentoBoxRef = ref<any>(null)
 const titleRef = ref<HTMLElement | null>(null)
 const tabsRef = ref<HTMLElement | null>(null)
 const skillsGridRef = ref<HTMLElement | null>(null)
 const skillItemRefs = ref<(any | null)[]>([])
-
-// ScrollTrigger animations
-let scrollTriggers: any[] = []
 
 // Stored elements for exit
 let storedElements: {
@@ -145,123 +145,152 @@ const resolveEl = (maybeEl: any): HTMLElement | null => {
   return null
 }
 
-function setupScrollAnimation() {
-  if (import.meta.server) return
+/**
+ * Get DOM elements from Vue refs
+ */
+function getElements() {
+  const bentoBox = resolveEl(bentoBoxRef.value)
+  const title = titleRef.value
+  const tabs = tabsRef.value
+  const skillsGrid = skillsGridRef.value
+  const skillItems = skillsGrid ? Array.from(skillsGrid.querySelectorAll('[class*="opacity-0"], [class*="scale-80"]')) as HTMLElement[] : []
   
-  const nuxtApp = useNuxtApp()
+  if (!bentoBox || !title) return null
+  
+  return { bentoBox, title, tabs, skillItems }
+}
+
+/**
+ * Enter Animation Execution
+ */
+async function performEnterAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  
+  if (!gsap) {
+    console.error('[AboutSkills] GSAP not available')
+    return
+  }
+  
+  // Use stored elements or get fresh
+  const elements = storedElements.bentoBox ? storedElements : getElements()
+  if (!elements) {
+    console.error('[AboutSkills] Elements not ready for enter animation')
+    throw new Error('Elements not ready')
+  }
+  
+  const { bentoBox, title, tabs, skillItems } = elements
+  
+  // Update stored elements
+  storedElements = elements
+  
+  // Ensure elements are visible
+  gsap.set(bentoBox, { visibility: 'visible' })
+  if (title) gsap.set(title, { visibility: 'visible' })
+  if (tabs) gsap.set(tabs, { visibility: 'visible' })
+  if (skillItems.length > 0) {
+    skillItems.forEach(item => gsap.set(item, { visibility: 'visible' }))
+  }
+  
+  const tl = gsap.timeline()
+  
+  tl.to(bentoBox, {
+    opacity: 1,
+    scale: 1,
+    y: 0,
+    rotation: 0,
+    duration: 0.5,
+    ease: 'power2.out'
+  })
+  
+  if (title) {
+    tl.to(title, {
+      opacity: 1,
+      y: 0,
+      duration: 0.4,
+      ease: 'power2.out'
+    }, '-=0.3')
+  }
+  
+  if (tabs) {
+    tl.to(tabs, {
+      opacity: 1,
+      y: 0,
+      duration: 0.3,
+      ease: 'power2.out'
+    }, '-=0.2')
+  }
+  
+  if (skillItems.length > 0) {
+    tl.to(skillItems, {
+      opacity: 1,
+      scale: 1,
+      y: 0,
+      rotation: 0,
+      duration: 0.4,
+      stagger: 0.05,
+      ease: 'power2.out'
+    }, '-=0.3')
+  }
+  
+  await tl.then()
+}
+
+/**
+ * Exit Animation Execution
+ */
+async function performExitAnimation(): Promise<void> {
   const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
   
   if (!gsap) return
   
-  // Import ScrollTrigger
-  import('gsap/ScrollTrigger').then((stModule) => {
-    const ScrollTrigger = stModule.default || stModule
-    if (ScrollTrigger && gsap.registerPlugin) {
-      gsap.registerPlugin(ScrollTrigger)
-    }
-    
-    nextTick(() => {
-      const bentoBox = resolveEl(bentoBoxRef.value)
-      const title = titleRef.value
-      const tabs = tabsRef.value
-      
-      if (!bentoBox || !title) return
-      
-      // Create timeline with ScrollTrigger
-      const tl = gsap.timeline({
-        scrollTrigger: {
-          trigger: bentoBox,
-          start: 'top 80%',
-          once: true
-        }
-      })
-      
-      // 1. Animate bento box with bounce (like IntroLoader)
-      tl.fromTo(bentoBox,
-        {
-          opacity: 0,
-          scale: 0.8,
-          y: 30,
-          rotation: -5
-        },
-        {
-          opacity: 1,
-          scale: 1,
-          y: 0,
-          rotation: 0,
-          duration: 0.6,
-          ease: 'back.out(1.4)'
-        }
-      )
-      
-      // 2. Animate title with subtle fade
-      tl.fromTo(title,
-        {
-          opacity: 0,
-          y: 10
-        },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.4,
-          ease: 'power2.out'
-        }, '-=0.3')
-      
-      // 3. Animate tabs
-      if (tabs) {
-        tl.fromTo(tabs,
-          {
-            opacity: 0,
-            y: 10
-          },
-          {
-            opacity: 1,
-            y: 0,
-            duration: 0.35,
-            ease: 'power2.out'
-          }, '-=0.2')
-      }
-      
-      // 4. Animate skill items with stagger (like IntroLoader boxes)
-      // Query skill items directly from DOM since refs might not be ready
-      const skillsGrid = skillsGridRef.value
-      const skillItems = skillsGrid ? Array.from(skillsGrid.querySelectorAll('[class*="opacity-0"]')) as HTMLElement[] : []
-      
+  const { bentoBox, title, tabs, skillItems } = storedElements
+  
+  if (!bentoBox) return
+  
+  const tl = gsap.timeline({
+    onComplete: () => {
+      // Reset elements to initial enter state
+      gsap.set(bentoBox, { opacity: 0, scale: 0.8, y: 30, rotation: -5, visibility: 'inherit' })
+      if (title) gsap.set(title, { opacity: 0, y: 10, visibility: 'inherit' })
+      if (tabs) gsap.set(tabs, { opacity: 0, y: 10, visibility: 'inherit' })
       if (skillItems.length > 0) {
-        tl.fromTo(skillItems,
-          {
-            opacity: 0,
-            scale: 0.8,
-            y: 30,
-            rotation: -5
-          },
-          {
-            opacity: 1,
-            scale: 1,
-            y: 0,
-            rotation: 0,
-            duration: 0.5,
-            stagger: {
-              amount: 0.4,
-              from: 'start',
-              ease: 'power2.out'
-            },
-            ease: 'back.out(1.2)'
-          }, '-=0.3')
+        gsap.set(skillItems, { opacity: 0, scale: 0.8, y: 30, rotation: -5, visibility: 'inherit' })
       }
-      
-      storedElements = {
-        bentoBox,
-        title,
-        tabs,
-        skillItems
-      }
-      
-      scrollTriggers.push(tl)
-    })
-  }).catch(() => {
-    console.warn('ScrollTrigger not available')
+    }
   })
+  
+  const contentDuration = 0.5
+  
+  if (title) {
+    tl.to(title, { y: -10, autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
+  }
+  
+  if (tabs) {
+    tl.to(tabs, { y: -10, autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
+  }
+  
+  if (skillItems.length > 0) {
+    tl.to(skillItems, {
+      scale: 0,
+      autoAlpha: 0,
+      y: -10,
+      duration: contentDuration,
+      stagger: 0.05,
+      ease: 'back.in(1.7)'
+    }, 0)
+  }
+  
+  const containerDelay = contentDuration * 0.85
+  tl.to(bentoBox, {
+    autoAlpha: 0,
+    scale: 0.85,
+    y: -30,
+    rotation: 4,
+    duration: 0.5,
+    ease: 'power2.in'
+  }, containerDelay)
+  
+  await tl.then()
 }
 
 // Watch for category changes to re-animate skill items
@@ -270,10 +299,9 @@ watch(selectedCategory, () => {
   nextTick(() => {
     setTimeout(() => {
       const skillsGrid = skillsGridRef.value
-      const skillItems = skillsGrid ? Array.from(skillsGrid.querySelectorAll('[class*="opacity-0"]')) as HTMLElement[] : []
+      const skillItems = skillsGrid ? Array.from(skillsGrid.querySelectorAll('[class*="opacity-0"], [class*="scale-80"]')) as HTMLElement[] : []
       
       if (skillItems.length > 0) {
-        const nuxtApp = useNuxtApp()
         const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
         
         if (!gsap) return
@@ -305,88 +333,24 @@ watch(selectedCategory, () => {
   })
 })
 
-function animateExit(): Promise<void> {
-  return new Promise((resolve) => {
-    if (import.meta.server) return resolve()
-    const nuxtApp = useNuxtApp()
-    const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-    if (!gsap) return resolve()
-    
-    const bentoBox = storedElements.bentoBox || resolveEl(bentoBoxRef.value)
-    const title = storedElements.title || titleRef.value
-    const tabs = storedElements.tabs || tabsRef.value
-    const skillItems = storedElements.skillItems && storedElements.skillItems.length > 0
-      ? storedElements.skillItems
-      : (skillsGridRef.value ? Array.from(skillsGridRef.value.querySelectorAll('[class*="opacity-0"], [class*="scale-80"]')) as HTMLElement[] : [])
-    
-    if (!bentoBox) return resolve()
-    
-    const tl = gsap.timeline({
-      onComplete: () => resolve()
-    })
-    
-    const contentDuration = 0.5
-    
-    if (title) {
-      tl.to(title, { y: -10, autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
-    }
-    
-    if (tabs) {
-      tl.to(tabs, { y: -10, autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
-    }
-    
-    if (skillItems.length > 0) {
-      tl.to(skillItems, {
-        scale: 0,
-        autoAlpha: 0,
-        y: -10,
-        duration: contentDuration,
-        stagger: 0.05,
-        ease: 'back.in(1.7)'
-      }, 0)
-    }
-    
-    const containerDelay = contentDuration * 0.85
-    tl.to(bentoBox, {
-      autoAlpha: 0,
-      scale: 0.85,
-      y: -30,
-      rotation: 4,
-      duration: 0.5,
-      ease: 'power2.in'
-    }, containerDelay)
-  })
-}
-
 onMounted(() => {
-  setupScrollAnimation()
-  registerExitAnimation('aboutSkills', animateExit)
+  // Register with motion controller
+  motionController.register({
+    enter: performEnterAnimation,
+    exit: performExitAnimation
+  })
   
+  // Store elements
   nextTick(() => {
-    if (!storedElements.bentoBox) {
-      storedElements = {
-        bentoBox: resolveEl(bentoBoxRef.value),
-        title: titleRef.value,
-        tabs: tabsRef.value,
-        skillItems: skillsGridRef.value ? Array.from(skillsGridRef.value.querySelectorAll('[class*="opacity-0"], [class*="scale-80"]')) as HTMLElement[] : []
-      }
+    const elements = getElements()
+    if (elements) {
+      storedElements = elements
     }
   })
 })
 
 onUnmounted(() => {
-  // Cleanup ScrollTriggers
-  scrollTriggers.forEach(st => {
-    if (st && st.scrollTrigger) {
-      st.scrollTrigger.kill()
-    }
-    if (st && st.kill) {
-      st.kill()
-    }
-  })
-  scrollTriggers = []
-  
-  unregisterExitAnimation('aboutSkills')
+  motionController.unregister()
   storedElements = {
     bentoBox: null,
     title: null,

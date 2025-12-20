@@ -8,13 +8,16 @@
         message="Unable to load blog posts right now. Please try again shortly." exit-animation-key="blogErrorState" />
       <template v-else>
 
+        <!-- Regular posts -->
         <SectionsBlogGrid v-if="hasRegularPosts" :posts="regularPosts" />
 
+        <!-- Featured posts first -->
+        <SectionsBlogFeatured v-if="hasFeaturedPosts" :posts="featuredPosts" />
+
+        <!-- Empty state -->
         <SectionsContentEmptyState v-else-if="!hasFeaturedPosts && !hasRegularPosts" icon="heroicons:document-text"
           title="No blog posts yet" message="Check back soon for new content!" exit-animation-key="blogEmptyState" />
       </template>
-
-      <SectionsBlogFeatured v-if="hasFeaturedPosts" :posts="featuredPosts" />
       <!-- Call to Action -->
       <SectionsCallToAction :cta-data="ctaData" exit-animation-key="blogCTA" />
     </div>
@@ -23,7 +26,6 @@
 
 <script setup lang="ts">
 import type { BlogPost } from '~/../../shared/types'
-import { runAllExitAnimations } from '~/composables/usePageExitAnimations'
 
 const config = useRuntimeConfig()
 const apiBase = config.public.apiBase
@@ -32,21 +34,7 @@ useHead({
   title: 'Blog | Judah Sullivan',
 })
 
-definePageMeta({
-  pageTransition: {
-    name: 'blog-page',
-    mode: 'out-in',
-    onLeave: async (_el: Element, done: () => void) => {
-      if (import.meta.server) return done()
-      try {
-        await runAllExitAnimations()
-      } catch (e) {
-        console.warn('[Blog] Exit animation error:', e)
-      }
-      done()
-    }
-  }
-})
+// Page transitions are handled globally by transitions.client.ts plugin
 
 const headerData = {
   title: 'Blog',

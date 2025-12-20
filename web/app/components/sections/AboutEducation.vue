@@ -40,7 +40,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { useNuxtApp } from '#app'
-import { registerExitAnimation, unregisterExitAnimation } from '../../composables/usePageExitAnimations'
+import { useMotionController } from '../../composables/useMotionController'
 
 interface Props {
   educationData: {
@@ -57,11 +57,14 @@ interface Props {
 
 const props = defineProps<Props>()
 
+const motionController = useMotionController('aboutEducation')
+const nuxtApp = useNuxtApp()
+
 const bentoBoxRef = ref<any>(null)
 const titleRef = ref<HTMLElement | null>(null)
 const eduItemRefs = ref<(HTMLElement | null)[]>([])
 
-let scrollTriggers: any[] = []
+let storedTitleSplit: any = null
 let storedElements: { bentoBox: HTMLElement | null; title: HTMLElement | null; items: HTMLElement[] } = {
   bentoBox: null,
   title: null,
@@ -76,159 +79,232 @@ const resolveEl = (maybeEl: any): HTMLElement | null => {
   return null
 }
 
-function setupScrollAnimation() {
-  if (import.meta.server) return
-  const nuxtApp = useNuxtApp()
-  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-  const SplitText = nuxtApp.$SplitText as any
-  if (!gsap) return
-
-  import('gsap/ScrollTrigger').then((stModule) => {
-    const ScrollTrigger = stModule.default || stModule
-    if (ScrollTrigger && gsap.registerPlugin) gsap.registerPlugin(ScrollTrigger)
-
-    nextTick(() => {
-      const bentoBox = resolveEl(bentoBoxRef.value)
-      const title = titleRef.value
-      const items = eduItemRefs.value.filter(Boolean) as HTMLElement[]
-
-      if (!bentoBox || !title) return
-
-      // initial
-      gsap.set(bentoBox, { opacity: 0, scale: 0.9, rotation: -3 })
-      gsap.set(title, { opacity: 0, y: 20 })
-      if (items.length > 0) gsap.set(items, { opacity: 0, y: 20 })
-
-      // SplitText for title
-      let titleSplit: any = null
-      try {
-        if (SplitText) {
-          gsap.set(title, { lineHeight: '0.9' })
-          titleSplit = new SplitText(title, {
-            type: 'chars',
-            mask: 'chars',
-            smartWrap: true,
-            charsClass: 'char++'
-          })
-          if (titleSplit.chars && titleSplit.chars.length > 0) {
-            titleSplit.chars.forEach((char: HTMLElement) => {
-              gsap.set(char, { opacity: 0, yPercent: 120, rotationX: -90, lineHeight: '0.9' })
-            })
-          }
-        }
-      } catch (e) {
-        titleSplit = null
-      }
-
-      const tl = gsap.timeline({
-        scrollTrigger: {
-          trigger: bentoBox,
-          start: 'top 80%',
-          once: true
-        }
-      })
-
-      tl.to(bentoBox, {
-        opacity: 1,
-        scale: 1,
-        rotation: 0,
-        duration: 0.7,
-        ease: 'back.out(1.4)'
-      })
-
-      if (titleSplit && titleSplit.chars) {
-        tl.to(title, { opacity: 1, duration: 0.001 }, '-=0.35')
-        tl.to(titleSplit.chars, {
-          opacity: 1,
-          yPercent: 0,
-          rotationX: 0,
-          duration: 0.5,
-          stagger: { amount: 0.35, from: 'start' },
-          ease: 'power3.out'
-        }, '-=0.3')
-      } else {
-        tl.to(title, { opacity: 1, y: 0, duration: 0.45, ease: 'power2.out' }, '-=0.3')
-      }
-
-      if (items.length > 0) {
-        tl.to(items, {
-          opacity: 1,
-          y: 0,
-          duration: 0.45,
-          stagger: 0.06,
-          ease: 'power2.out'
-        }, '-=0.3')
-      }
-
-      scrollTriggers.push(tl)
-      storedElements = { bentoBox, title, items }
-    })
-  }).catch(() => {
-    console.warn('ScrollTrigger not available')
-  })
+/**
+ * Get DOM elements from Vue refs
+ */
+function getElements() {
+  const bentoBox = resolveEl(bentoBoxRef.value)
+  const title = titleRef.value
+  const items = eduItemRefs.value.filter(Boolean) as HTMLElement[]
+  
+  if (!bentoBox || !title) return null
+  
+  return { bentoBox, title, items }
 }
 
-function animateExit(): Promise<void> {
-  return new Promise((resolve) => {
-    if (import.meta.server) return resolve()
-    const nuxtApp = useNuxtApp()
-    const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-    if (!gsap) return resolve()
-
-    const bentoBox = storedElements.bentoBox || resolveEl(bentoBoxRef.value)
-    const title = storedElements.title || titleRef.value
-    const items = storedElements.items && storedElements.items.length > 0
-      ? storedElements.items
-      : (eduItemRefs.value.filter(Boolean) as HTMLElement[])
-
-    if (!bentoBox) return resolve()
-
-    const tl = gsap.timeline({
-      onComplete: () => resolve()
+/**
+ * Create title split for enter animation
+ */
+function createTitleSplit(gsap: any, SplitText: any, title: HTMLElement): any {
+  if (!SplitText || !title) return null
+  try {
+    gsap.set(title, { lineHeight: '0.9' })
+    const titleSplit = new SplitText(title, {
+      type: 'chars',
+      mask: 'chars',
+      smartWrap: true,
+      charsClass: 'char++'
     })
-
-    const contentDuration = 0.5
-
-    if (title) {
-      tl.to(title, { y: -10, autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
+    if (titleSplit.chars && titleSplit.chars.length > 0) {
+      titleSplit.chars.forEach((char: HTMLElement) => {
+        gsap.set(char, { opacity: 0, yPercent: 120, rotationX: -90, lineHeight: '0.9' })
+      })
     }
+    return titleSplit
+  } catch (e) {
+    return null
+  }
+}
 
-    if (items.length > 0) {
-      tl.to(items, {
-        y: -10,
-        autoAlpha: 0,
-        duration: contentDuration,
-        stagger: 0.05,
-        ease: 'power2.in'
-      }, 0)
-    }
-
-    const containerDelay = contentDuration * 0.85
-    tl.to(bentoBox, {
-      autoAlpha: 0,
-      scale: 0.85,
-      y: -30,
-      rotation: 4,
-      duration: 0.5,
-      ease: 'power2.in'
-    }, containerDelay)
+/**
+ * Enter Animation Execution
+ */
+async function performEnterAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  const SplitText = nuxtApp.$SplitText as any
+  
+  if (!gsap) {
+    console.error('[AboutEducation] GSAP not available')
+    return
+  }
+  
+  // Use stored elements or get fresh
+  const elements = storedElements.bentoBox ? storedElements : getElements()
+  if (!elements) {
+    console.error('[AboutEducation] Elements not ready for enter animation')
+    throw new Error('Elements not ready')
+  }
+  
+  const { bentoBox, title, items } = elements
+  
+  // Update stored elements
+  storedElements = elements
+  
+  // Cleanup old splits
+  if (storedTitleSplit?.revert) { try { storedTitleSplit.revert() } catch (e) {} }
+  storedTitleSplit = null
+  
+  // Ensure elements are visible
+  gsap.set(bentoBox, { visibility: 'visible', zIndex: 'auto' })
+  if (title) gsap.set(title, { visibility: 'visible' })
+  if (items.length > 0) {
+    items.forEach(item => gsap.set(item, { visibility: 'visible' }))
+  }
+  
+  // Create fresh splits
+  storedTitleSplit = title ? createTitleSplit(gsap, SplitText, title) : null
+  
+  const tl = gsap.timeline()
+  
+  tl.to(bentoBox, {
+    opacity: 1,
+    scale: 1,
+    rotation: 0,
+    duration: 0.5,
+    ease: 'power2.out'
   })
+  
+  if (storedTitleSplit?.chars && storedTitleSplit.chars.length > 0) {
+    tl.to(title, { opacity: 1, duration: 0.001 }, '-=0.3')
+    tl.to(storedTitleSplit.chars, {
+      opacity: 1,
+      yPercent: 0,
+      rotationX: 0,
+      duration: 0.4,
+      stagger: { amount: 0.3, from: 'start' },
+      ease: 'power2.out'
+    }, '-=0.3')
+  } else if (title) {
+    tl.to(title, {
+      opacity: 1,
+      y: 0,
+      duration: 0.4,
+      ease: 'power2.out'
+    }, '-=0.3')
+  }
+  
+  if (items.length > 0) {
+    tl.to(items, {
+      opacity: 1,
+      y: 0,
+      duration: 0.4,
+      stagger: 0.05,
+      ease: 'power2.out'
+    }, '-=0.3')
+  }
+  
+  await tl.then()
+}
+
+/**
+ * Exit Animation Execution
+ */
+async function performExitAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  const SplitText = nuxtApp.$SplitText as any
+  
+  if (!gsap) return
+  
+  const { bentoBox, title, items } = storedElements
+  
+  if (!bentoBox) return
+  
+  // Create split if needed for exit
+  let titleSplit = storedTitleSplit
+  if (!titleSplit && title) {
+    try {
+      if (SplitText) {
+        titleSplit = new SplitText(title, {
+          type: 'chars',
+          mask: 'chars',
+          smartWrap: true,
+          charsClass: 'char++'
+        })
+      }
+    } catch (e) {
+      titleSplit = null
+    }
+  }
+  
+  const tl = gsap.timeline({
+    onComplete: () => {
+      // Cleanup splits
+      if (titleSplit?.revert) { try { titleSplit.revert() } catch (e) {} }
+      storedTitleSplit = null
+      
+      // Reset elements to initial enter state
+      gsap.set(bentoBox, { 
+        opacity: 0, 
+        scale: 0.9, 
+        rotation: -3, 
+        visibility: 'inherit',
+        zIndex: 'auto',
+        clearProps: 'transform'
+      })
+      if (title) gsap.set(title, { opacity: 0, y: 20, visibility: 'inherit', clearProps: 'transform' })
+      if (items.length > 0) gsap.set(items, { opacity: 0, y: 20, visibility: 'inherit', clearProps: 'transform' })
+    }
+  })
+  
+  const contentDuration = 0.5
+  
+  if (titleSplit?.chars && titleSplit.chars.length > 0) {
+    tl.to(titleSplit.chars, {
+      yPercent: -120,
+      rotationX: 90,
+      autoAlpha: 0,
+      duration: contentDuration,
+      stagger: { amount: 0.25, from: 'end' },
+      ease: 'power2.in'
+    }, 0)
+  }
+  if (title) {
+    tl.to(title, { y: -10, autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
+  }
+  
+  if (items.length > 0) {
+    tl.to(items, {
+      y: -10,
+      autoAlpha: 0,
+      duration: contentDuration,
+      stagger: 0.05,
+      ease: 'power2.in'
+    }, 0)
+  }
+  
+  const containerDelay = contentDuration * 0.85
+  tl.to(bentoBox, {
+    autoAlpha: 0,
+    scale: 0.85,
+    y: -30,
+    rotation: 4,
+    duration: 0.5,
+    ease: 'power2.in'
+  }, containerDelay)
+  
+  await tl.then()
 }
 
 onMounted(() => {
-  if (import.meta.server) return
-  registerExitAnimation('aboutEducation', animateExit)
-  setupScrollAnimation()
+  // Register with motion controller
+  motionController.register({
+    enter: performEnterAnimation,
+    exit: performExitAnimation
+  })
+  
+  // Store elements
+  nextTick(() => {
+    const elements = getElements()
+    if (elements) {
+      storedElements = elements
+    }
+  })
 })
 
 onUnmounted(() => {
-  if (import.meta.server) return
-  unregisterExitAnimation('aboutEducation')
-  scrollTriggers.forEach((st) => {
-    if (st?.scrollTrigger) st.scrollTrigger.kill()
-    if (st?.kill) st.kill()
-  })
-  scrollTriggers = []
+  motionController.unregister()
+  if (storedTitleSplit?.revert) { try { storedTitleSplit.revert() } catch (e) {} }
+  storedTitleSplit = null
   storedElements = { bentoBox: null, title: null, items: [] }
 })
 </script>

@@ -16,10 +16,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { useNuxtApp } from '#app'
-import { useIntroLoader } from '../../composables/useIntroLoader'
-import { registerExitAnimation, unregisterExitAnimation } from '../../composables/usePageExitAnimations'
+import { useMotionController } from '../../composables/useMotionController'
 
 interface Props {
   headerData: {
@@ -30,174 +29,199 @@ interface Props {
 
 defineProps<Props>()
 
-const { isIntroLoaderComplete } = useIntroLoader()
+const motionController = useMotionController('aboutHeader')
+const nuxtApp = useNuxtApp()
+
 const titleWrapperRef = ref<HTMLElement | null>(null)
 const titleRef = ref<any>(null)
 
-let hasAnimated = false
 let storedTitleSplit: any = null
 let storedElements: { titleWrapper: HTMLElement | null, title: HTMLElement | null } = {
   titleWrapper: null,
   title: null
 }
 
-function animateHeader() {
-  if (import.meta.server || hasAnimated) return
+/**
+ * Get DOM elements from Vue refs
+ */
+function getElements(): { titleWrapper: HTMLElement | null, title: HTMLElement | null } | null {
+  const titleWrapper = titleWrapperRef.value
+  const titleComponent = titleRef.value as any
+  const title = titleComponent?.el || titleComponent?.$el || (titleWrapper?.querySelector('h1, h2, h3, h4, h5, h6') as HTMLElement)
+  
+  if (!title) return null
+  
+  return { titleWrapper, title }
+}
 
-  const nuxtApp = useNuxtApp()
+/**
+ * Create title split for enter animation
+ */
+function createTitleSplit(gsap: any, SplitText: any, title: HTMLElement): any {
+  if (!SplitText) return null
+  
+  try {
+    gsap.set(title, { lineHeight: '0.9' })
+    const titleSplit = new SplitText(title, {
+      type: 'chars',
+      mask: 'chars',
+      smartWrap: true,
+      charsClass: 'char++',
+    })
+    
+    if (titleSplit.chars && titleSplit.chars.length > 0) {
+      titleSplit.chars.forEach((char: HTMLElement) => {
+        gsap.set(char, {
+          opacity: 0,
+          yPercent: 120,
+          rotationX: -90,
+          lineHeight: '0.9'
+        })
+      })
+    }
+    
+    return titleSplit
+  } catch (e) {
+    return null
+  }
+}
+
+/**
+ * Enter Animation Execution - Simplified
+ */
+async function performEnterAnimation(): Promise<void> {
   const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
   const SplitText = nuxtApp.$SplitText as any
   
-  if (!gsap) {
-    hasAnimated = true
-    return
+  if (!gsap) return
+  
+  const elements = storedElements.title ? storedElements : getElements()
+  if (!elements?.title) return
+  
+  const { title } = elements
+  storedElements = elements
+  
+  // Cleanup old splits
+  if (storedTitleSplit?.revert) {
+    try { storedTitleSplit.revert() } catch (e) {}
+    storedTitleSplit = null
   }
   
-  nextTick(() => {
-    const titleWrapper = titleWrapperRef.value
-    const titleComponent = titleRef.value as any
-    const title = titleComponent?.el || titleComponent?.$el || (titleWrapper?.querySelector('h1, h2, h3, h4, h5, h6') as HTMLElement)
-    
-    if (!title) {
-      setTimeout(() => animateHeader(), 50)
-      return
-    }
-    
-    // Split title text with mask (like Hero.vue)
-    let titleSplit: any = null
+  // Ensure element is visible
+  gsap.set(title, { visibility: 'visible' })
+  
+  // Create split
+  const titleSplit = title ? createTitleSplit(gsap, SplitText, title) : null
+  storedTitleSplit = titleSplit
+  
+  const tl = gsap.timeline()
+  
+  if (titleSplit?.chars && titleSplit.chars.length > 0) {
+    tl.to(title, { opacity: 1, duration: 0.001 }, 0)
+    tl.to(titleSplit.chars, {
+      opacity: 1,
+      yPercent: 0,
+      rotationX: 0,
+      duration: 0.5,
+      stagger: { amount: 0.3, from: 'start' },
+      ease: 'power2.out'
+    })
+  } else if (title) {
+    gsap.set(title, { opacity: 0, y: 20 })
+    tl.to(title, {
+      opacity: 1,
+      y: 0,
+      duration: 0.4,
+      ease: 'power2.out'
+    })
+  }
+  
+  await tl.then()
+}
+
+/**
+ * Exit Animation Execution
+ */
+async function performExitAnimation(): Promise<void> {
+  const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
+  const SplitText = nuxtApp.$SplitText as any
+  
+  if (!gsap) return
+  
+  const { titleWrapper, title } = storedElements
+  
+  if (!title) return
+  
+  // Create split if needed for exit
+  let titleSplit = storedTitleSplit
+  if (!titleSplit && title) {
     try {
       if (SplitText) {
-        gsap.set(title, { lineHeight: '0.9' })
-        
-        titleSplit = new SplitText(title, { 
+        titleSplit = new SplitText(title, {
           type: 'chars',
           mask: 'chars',
           smartWrap: true,
           charsClass: 'char++',
         })
-        if (titleSplit.chars && titleSplit.chars.length > 0) {
-          titleSplit.chars.forEach((char: HTMLElement) => {
-            gsap.set(char, {
-              opacity: 0,
-              yPercent: 120,
-              rotationX: -90,
-              lineHeight: '0.9'
-            })
-          })
-        }
-        storedTitleSplit = titleSplit
       }
     } catch (e) {
-      // SplitText failed, continue without it
+      titleSplit = null
     }
-    
-    storedElements = { titleWrapper, title }
-    
-    // Create master timeline (matching Hero.vue pattern)
-    const tl = gsap.timeline()
-    
-    // 1. Animate title characters with mask reveal and 3D rotation
-    if (titleSplit && titleSplit.chars) {
-      // Ensure parent becomes visible
-      if (title) {
-        tl.to(title, { opacity: 1, duration: 0.001 }, 0)
-      }
-      tl.to(titleSplit.chars, {
-        opacity: 1,
-        yPercent: 0,
-        rotationX: 0,
-        duration: 0.5,
-        stagger: {
-          amount: 0.4,
-          from: 'start'
-        },
-        ease: 'power3.out'
-      })
-    } else {
-      // Fallback if SplitText not available
-      tl.fromTo(title,
-        {
-          opacity: 0,
-          y: 20
-        },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.4,
-          ease: 'power2.out'
-        })
-    }
-    
-    hasAnimated = true
-  })
-}
-
-function animateExit(): Promise<void> {
-  return new Promise((resolve) => {
-    if (import.meta.server) return resolve()
-    const nuxtApp = useNuxtApp()
-    const gsap = nuxtApp.$gsap as typeof import('gsap').gsap
-    if (!gsap) return resolve()
-    
-    const titleWrapper = storedElements.titleWrapper || titleWrapperRef.value
-    const titleComponent = titleRef.value as any
-    const title = storedElements.title || titleComponent?.el || titleComponent?.$el || (titleWrapper?.querySelector('h1, h2, h3, h4, h5, h6') as HTMLElement)
-    const titleSplit = storedTitleSplit
-    
-    if (!title) return resolve()
-    
-    const tl = gsap.timeline({
-      onComplete: () => resolve()
-    })
-    
-    const contentDuration = 0.5
-    
-    if (titleSplit && titleSplit.chars && titleSplit.chars.length > 0) {
-      tl.to(titleSplit.chars, {
-        yPercent: -120,
-        rotationX: 90,
-        autoAlpha: 0,
-        duration: contentDuration,
-        stagger: { amount: 0.25, from: 'end' },
-        ease: 'power2.in'
-      }, 0)
-    }
-    if (title) {
-      tl.to(title, { autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
-    }
-  })
-}
-
-// Watch for intro loader completion
-watch(isIntroLoaderComplete, (complete) => {
-  if (complete && !hasAnimated) {
-    setTimeout(() => {
-      animateHeader()
-    }, 150)
   }
-})
+  
+  const tl = gsap.timeline({
+    onComplete: () => {
+      // Cleanup splits
+      if (titleSplit?.revert) {
+        try { titleSplit.revert() } catch (e) {}
+      }
+      storedTitleSplit = null
+      
+      // Reset elements to initial enter state
+      if (title) gsap.set(title, { opacity: 0, y: 20, visibility: 'inherit' })
+    }
+  })
+  
+  const contentDuration = 0.5
+  
+  if (titleSplit?.chars && titleSplit.chars.length > 0) {
+    tl.to(titleSplit.chars, {
+      yPercent: -120,
+      rotationX: 90,
+      autoAlpha: 0,
+      duration: contentDuration,
+      stagger: { amount: 0.25, from: 'end' },
+      ease: 'power2.in'
+    }, 0)
+  }
+  if (title) {
+    tl.to(title, { autoAlpha: 0, duration: contentDuration, ease: 'power2.in' }, 0)
+  }
+  
+  await tl.then()
+}
 
 onMounted(() => {
-  registerExitAnimation('aboutHeader', animateExit)
-  
-  nextTick(() => {
-    if (!storedElements.title && titleWrapperRef.value) {
-      const titleComponent = titleRef.value as any
-      const title = titleComponent?.el || titleComponent?.$el || (titleWrapperRef.value.querySelector('h1, h2, h3, h4, h5, h6') as HTMLElement)
-      storedElements = { titleWrapper: titleWrapperRef.value, title }
-    }
+  // Register with motion controller
+  motionController.register({
+    enter: performEnterAnimation,
+    exit: performExitAnimation
   })
   
-  if (isIntroLoaderComplete.value && !hasAnimated) {
-    setTimeout(() => {
-      animateHeader()
-    }, 150)
-  }
+  // Store elements
+  nextTick(() => {
+    const elements = getElements()
+    if (elements) {
+      storedElements = elements
+    }
+  })
 })
 
 onUnmounted(() => {
-  unregisterExitAnimation('aboutHeader')
-  hasAnimated = false
+  motionController.unregister()
+  if (storedTitleSplit?.revert) {
+    try { storedTitleSplit.revert() } catch (e) {}
+  }
   storedTitleSplit = null
   storedElements = { titleWrapper: null, title: null }
 })
